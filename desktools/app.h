@@ -21,6 +21,7 @@ enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTN
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
 enum { CALC_EVALUATE=70,CALC_CLEAR,CALC_USE,CALC_COPY,CALC_HISTORY,CALC_KEY_FIRST=300 };
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
@@ -51,6 +52,8 @@ struct tool {
     char chooser_details[DESK_FILE_ENTRIES][32];
     int picker_mode,dialog_separate,quit_application,close_canceled;
     struct desk_button buttons[32];
+    int sdxc_state,sdxc_open_pending;
+    uint64_t sdxc_poll_tick;
     struct desk_check checks[22];
     struct desk_slider pointer_speed,brightness,audio_volume;
     struct srv_audio_status audio;
@@ -215,6 +218,7 @@ void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_files_init(struct tool *tool,const char *path);
+void tool_files_sdxc_tick(struct tool *tool);
 void tool_files_action(struct tool *tool,struct desk_action action);
 void tool_files_finish(struct tool *tool,int result);
 void tool_launch(struct tool *tool,int application,const char *path);

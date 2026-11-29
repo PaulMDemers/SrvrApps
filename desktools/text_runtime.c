@@ -335,6 +335,7 @@ int tool_window_runtime(int role,const char *path) {
                 if(t->closing && close_ready && role==DESK_APP_FILES)t->quit=1;
                 if(t->quit && close_ready)desk_window_close(&t->window);
                 if(!t->quit && !t->window.closing) {
+                    if(role==DESK_APP_FILES && t->sdxc_state)tool_files_sdxc_tick(t);
                     if(desk_clipboard_tick(&t->clip,srv_ticks())<0)tool_clipboard_result(t,-1);
                     tool_runtime_draw(t);
                 }
