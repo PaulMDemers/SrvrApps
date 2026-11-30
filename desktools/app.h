@@ -16,11 +16,13 @@
 #include <srvros/audio_abi.h>
 enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO };
 #define TOOL_OPEN_WITH_CHOICE_BASE 1100u
-enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP };
+enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT };
 enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTNESS,SETTINGS_DISABLE_WHILE_TYPING,SETTINGS_TAP_CLICK,SETTINGS_TWO_FINGER_TAP,SETTINGS_AUDIO_VOLUME,SETTINGS_AUDIO_SPEAKERS,SETTINGS_AUDIO_HEADPHONES,SETTINGS_AUDIO_TEST,SETTINGS_AUDIO_STOP };
-enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT };
+enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
+enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
 enum { CALC_EVALUATE=70,CALC_CLEAR,CALC_USE,CALC_COPY,CALC_HISTORY,CALC_KEY_FIRST=300 };
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
@@ -51,8 +53,11 @@ struct tool {
     char chooser_details[DESK_FILE_ENTRIES][32];
     int picker_mode,dialog_separate,quit_application,close_canceled;
     struct desk_button buttons[32];
+    int sdxc_state,sdxc_open_pending;
+    uint64_t sdxc_poll_tick;
     struct desk_check checks[22];
-    struct desk_slider pointer_speed,brightness,audio_volume;
+    struct desk_check cursor_icons[DESK_CURSOR_ICON_COUNT];
+    struct desk_slider pointer_speed,cursor_scale,brightness,audio_volume;
     struct srv_audio_status audio;
     uint64_t audio_serial,audio_at;
     int audio_pending,audio_requested,audio_wanted_volume;
@@ -92,6 +97,12 @@ struct tool {
     char network_labels[SRV_NET_ADAPTER_MAX*4][32];
     char network_values[16+SRV_NET_ADAPTER_MAX*4][80];
     int network_valid;
+    struct desk_table wifi_table;
+    struct srv_wifi_snapshot wifi;
+    struct desk_table_row wifi_rows[SRV_WIFI_ROWS];
+    char wifi_values[SRV_WIFI_ROWS][3][40];
+    char wifi_notice[160];
+    int wifi_valid, settings_wifi;
     struct desk_table device_table;
     struct desk_table_row device_rows[160];
     char device_values[160][4][64];
@@ -131,6 +142,11 @@ void tool_calculator_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_calculator_action(struct tool *tool,struct desk_action action);
 int tool_calculator_key(struct tool *tool,const struct srv_key_event *key);
 void tool_battery_capture_tick(struct tool *tool);
+void tool_wifi_init(struct tool *tool);
+void tool_wifi_layout(struct tool *tool);
+void tool_wifi_refresh(struct tool *tool);
+void tool_wifi_draw(struct tool *tool,struct desk_canvas *canvas);
+void tool_wifi_action(struct tool *tool,struct desk_action action);
 void tool_system_init(struct tool *tool);
 void tool_system_layout(struct tool *tool);
 void tool_system_refresh(struct tool *tool,int force);
@@ -204,6 +220,7 @@ void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_files_init(struct tool *tool,const char *path);
+void tool_files_sdxc_tick(struct tool *tool);
 void tool_files_action(struct tool *tool,struct desk_action action);
 void tool_files_finish(struct tool *tool,int result);
 void tool_launch(struct tool *tool,int application,const char *path);
