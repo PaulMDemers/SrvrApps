@@ -4,6 +4,8 @@
 #include <srvros/desktop_apps.h>
 #include <srvros/desk_listing.h>
 #include <srvros/desk_path.h>
+#include <srvros/sdxc.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -77,6 +79,47 @@ static void location_commit(struct tool *t) {
     t->location_index=t->location_count++;
     struct tool_location *location=&t->locations[t->location_index];*location=(struct tool_location){0};strcpy(location->path,t->job.request.path);
 }
+static bool files_on_sdxc(const struct tool *t) {
+    size_t length=sizeof(SRV_SDXC_PATH)-1;
+    return !strncmp(t->saved_path,SRV_SDXC_PATH,length) &&
+        (!t->saved_path[length] || t->saved_path[length]=='/');
+}
+
+void tool_files_sdxc_tick(struct tool *t) {
+    uint64_t now=srv_ticks();
+    if(now-t->sdxc_poll_tick<10) return;
+    t->sdxc_poll_tick=now;
+    long status=srv_sdxc_control(SRV_SDXC_STATUS);
+    int state=status>SRV_SDXC_UNAVAILABLE && status<=SRV_SDXC_REMOVED ? (int)status : SRV_SDXC_UNAVAILABLE;
+    if(state!=t->sdxc_state) {
+        t->sdxc_state=state;
+        tool_layout(t);
+        t->window.dirty=1;
+    }
+    if(t->job.busy || t->closing || t->picker_mode || t->modal || t->prompt_mode || t->info_mode) return;
+    if(t->sdxc_open_pending && state!=SRV_SDXC_MOUNTING) {
+        t->sdxc_open_pending=0;
+        if(state==SRV_SDXC_MOUNTED) list_directory(t,SRV_SDXC_PATH);
+    }
+    if(files_on_sdxc(t) && (state==SRV_SDXC_EMPTY || state==SRV_SDXC_EJECTED || state==SRV_SDXC_REMOVED))
+        list_directory(t,desk_home());
+}
+
+static const char *sdxc_status_label(int state) {
+    switch(state) {
+    case SRV_SDXC_EMPTY: return "No SD card";
+    case SRV_SDXC_READY: return "SD card";
+    case SRV_SDXC_MOUNTING: return "Mounting…";
+    case SRV_SDXC_MOUNTED: return "SD read-only";
+    case SRV_SDXC_EJECTING: return "Ejecting…";
+    case SRV_SDXC_EJECTED: return "Safe to remove";
+    case SRV_SDXC_BUSY: return "SD card in use";
+    case SRV_SDXC_ERROR: return "SD card error";
+    case SRV_SDXC_REMOVED: return "Card removed";
+    default: return "";
+    }
+}
+
 void tool_files_layout(struct tool *t) {
     int w=t->window.width,h=t->window.height,busy=t->job.busy || t->picker_mode,sidebar=w>=640,left=sidebar?164:16;
     desk_button_configure(&t->buttons[7],(struct desk_rect){16,16,64,28},!busy && t->location_index>0);
@@ -87,8 +130,18 @@ void tool_files_layout(struct tool *t) {
     for(int i=0;i<3;i++) { int x[]={412,500,612},width[]={80,104,80};
         desk_button_configure(&t->buttons[4+i],w>=708?(struct desk_rect){x[i],16,width[i],28}:(struct desk_rect){0},!busy && w>=708 && t->table.body.selected>=0); }
     for(int i=0;i<3;i++) desk_button_configure(&t->buttons[9+i],sidebar?(struct desk_rect){24,134+i*40,116,30}:(struct desk_rect){0},!busy && sidebar);
+    int sdxc=t->sdxc_state!=SRV_SDXC_UNAVAILABLE;
+    int open=t->sdxc_state==SRV_SDXC_MOUNTED || t->sdxc_state==SRV_SDXC_BUSY;
+    int mount=t->sdxc_state==SRV_SDXC_READY || t->sdxc_state==SRV_SDXC_EJECTED ||
+        t->sdxc_state==SRV_SDXC_ERROR;
+    struct desk_rect card=sidebar?(struct desk_rect){24,274,116,30}:(struct desk_rect){16,106,116,28};
+    struct desk_rect eject=sidebar?(struct desk_rect){24,310,116,30}:(struct desk_rect){140,106,116,28};
+    desk_button_configure(&t->buttons[12],mount?card:(struct desk_rect){0},!busy && mount);
+    desk_button_configure(&t->buttons[13],open?card:(struct desk_rect){0},!busy && open);
+    desk_button_configure(&t->buttons[14],open?eject:(struct desk_rect){0},!busy && open);
     desk_edit_configure(&t->path,(struct desk_rect){16,56,w-32,34},&desk_font_16,!busy);
-    desk_table_configure(&t->table,(struct desk_rect){left,102,w-left-16,h-190},!busy);
+    int table_top=sdxc && !sidebar?142:102;
+    desk_table_configure(&t->table,(struct desk_rect){left,table_top,w-left-16,h-88-table_top},!busy);
     desk_edit_configure(&t->name,(struct desk_rect){left,h-76,w-left-140,34},&desk_font_16,!busy);
     desk_button_configure(&t->buttons[3],(struct desk_rect){w-132,h-73,116,28},!busy);
 }
@@ -97,6 +150,12 @@ void tool_files_draw(struct tool *t,struct desk_canvas *c) {
     if(t->window.width>=640) {
         desk_fill(c,(struct desk_rect){16,102,132,t->window.height-190},resolved.track);
         desk_label_draw(c,(struct desk_rect){24,106,116,24},resolved.body,"Places",resolved.muted);
+    }
+    if(t->sdxc_state!=SRV_SDXC_UNAVAILABLE) {
+        int narrow_label_x=t->buttons[14].frame.w?264:t->buttons[12].frame.w?140:16;
+        struct desk_rect label=t->window.width>=640?(struct desk_rect){24,250,116,24}:
+            (struct desk_rect){narrow_label_x,106,t->window.width-narrow_label_x-16,28};
+        desk_label_draw(c,label,resolved.body,sdxc_status_label(t->sdxc_state),resolved.muted);
     }
     desk_ui_draw(c,&t->ui,&resolved);
 }
@@ -114,12 +173,17 @@ void tool_files_init(struct tool *t,const char *path) {
     desk_ui_add(&t->ui,TOOL_HOME,DESK_CONTROL_BUTTON,&t->buttons[9],"Home");
     desk_ui_add(&t->ui,TOOL_VOLUME,DESK_CONTROL_BUTTON,&t->buttons[10],"Startup disk");
     desk_ui_add(&t->ui,TOOL_ROOT,DESK_CONTROL_BUTTON,&t->buttons[11],"System root");
+    desk_ui_add(&t->ui,TOOL_SD_MOUNT,DESK_CONTROL_BUTTON,&t->buttons[12],"Mount SD");
+    desk_ui_add(&t->ui,TOOL_SD_OPEN,DESK_CONTROL_BUTTON,&t->buttons[13],"Open SD");
+    desk_ui_add(&t->ui,TOOL_SD_EJECT,DESK_CONTROL_BUTTON,&t->buttons[14],"Eject SD");
     desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
     desk_ui_add(&t->ui,TOOL_LIST,DESK_CONTROL_TABLE,&t->table,NULL);
     desk_ui_add(&t->ui,TOOL_NAME,DESK_CONTROL_EDIT,&t->name,NULL);
     desk_ui_add(&t->ui,TOOL_MKDIR,DESK_CONTROL_BUTTON,&t->buttons[3],"New folder");
     desk_text_buffer_set(&t->path_text,path && path[0]?path:desk_home(),strlen(path && path[0]?path:desk_home()));
     desk_text_buffer_set(&t->name_text,"New folder",10);
+    t->sdxc_poll_tick=srv_ticks()-10;
+    tool_files_sdxc_tick(t);
     list_directory(t,t->path_text.data);
 }
 static int child_path(struct tool *t,const char *name,char path[DESK_FILE_PATH]) {
@@ -251,6 +315,12 @@ void tool_files_action(struct tool *t,struct desk_action a) {
     }
     if(a.id==TOOL_PATH && (a.flags&DESK_EDIT_SUBMIT)) { list_directory(t,t->path_text.data);return; }
     if(!(a.flags&DESK_WIDGET_ACTIVATED) && !(a.id==TOOL_NAME && (a.flags&DESK_EDIT_SUBMIT))) return;
+    if(a.id==TOOL_SD_MOUNT) {
+        if(srv_sdxc_control(SRV_SDXC_MOUNT)==SRV_SDXC_MOUNTING) t->sdxc_open_pending=1;
+        return;
+    }
+    if(a.id==TOOL_SD_OPEN) { list_directory(t,SRV_SDXC_PATH);return; }
+    if(a.id==TOOL_SD_EJECT) { (void)srv_sdxc_control(SRV_SDXC_EJECT);return; }
     if(a.id==TOOL_FIND) { tool_launch(t,DESK_APP_FIND,t->saved_path);return; }
     if(a.id==TOOL_OPEN_WITH) {open_with(t);return;}
     if(a.id==TOOL_INFO) { tool_files_info_open(t);return; }
