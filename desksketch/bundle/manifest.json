@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "srvros.sketch",
+  "name": "Sketch",
+  "version": "1.0.0",
+  "entry": "bin/sketch",
+  "platform": "x86_64-srvros",
+  "sdk": 1,
+  "documents": ["bmp"]
+}
