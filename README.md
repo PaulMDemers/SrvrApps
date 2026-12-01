@@ -14,7 +14,13 @@ for host desktop tests. See `docs/native-desktop.md` and
 verification. Application executable and installed names do not follow the
 source directory layout.
 
-## Independent development
+## Development
+
+Use [AGENTS.md](AGENTS.md) for ownership and the [development guide](docs/development.md)
+for setup, focused tests, and a guest smoke. The
+[desktop application skill](.agents/skills/srvrapps-desktop/SKILL.md) covers the
+same workflow for agents.
+
 
 This repository is pinned at `userspace/apps/` by
 [SrvrOS](https://github.com/PaulMDemers/SrvrOS). Clone the OS recursively, create
@@ -34,6 +40,6 @@ Appearance comes from each window's authoritative preference snapshot. Resolve
 colors and existing document-size layout. Do not relayout or cancel capture for
 an appearance-only update. Settings starts with actual toolkit previews for
 Silver, Aero and Aqua; style, accent and glass use the same authoritative
-preference acknowledgment and persistence path. This revision requires SrvrOS
-desktop protocol v17 and the matching SrvrUI profile resolver. See SrvrOS
-`docs/desktop-theme.md` for the shared contract.
+preference acknowledgment and persistence path. Use the desktop protocol and
+theme resolver from the matched SrvrOS and SrvrUI revisions. See the
+[desktop theme contract](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/desktop-theme.md).
