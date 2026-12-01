@@ -42,11 +42,15 @@ static const struct desk_document_block text[]={
  H(10,"Working limits"),P(11,"Documents are limited to 64 KiB. Undo history is bounded to 256 records and 256 KiB of edit data; the oldest entries are dropped when it fills. Saving keeps Undo history, while opening a different document starts a new history."),
  N(12,"UTF-8 text is preserved, but the current fonts cover a limited set of characters. A replacement glyph means the font cannot display that character; it does not mean the saved text was replaced.")};
 static const struct desk_document_block calculator[]={
- T(1,"Calculator"),P(2,"Type an expression or use the keypad. Press Enter or Equals to calculate. Parentheses and the four basic arithmetic operations are supported."),
- H(3,"Continue a calculation"),P(4,"After a result, type an operator to continue with that value or type a digit to begin again. Ans inserts the previous answer. The plus/minus control changes the sign."),
- H(5,"Use a previous result"),P(6,"The session history holds the latest 16 calculations. Select a row and choose Use to bring its result into the expression, or Copy result to put it on the clipboard."),
- H(7,"Precision"),P(8,"Calculations use floating-point numbers and display up to 12 significant digits. The expression field holds up to 255 bytes. Very large or very small values can overflow or underflow; an error leaves the expression available to edit."),
- N(9,"History belongs to this window and is not saved after it closes.")};
+ T(1,"Calculator"),P(2,"Type an expression or use the keypad. Press Enter or Equals to calculate. Use the tabs or Ctrl-1 through Ctrl-4 to switch modes."),
+ H(3,"Basic"),P(4,"Parentheses and operator precedence work in every arithmetic expression. Try 200 + 10% or 200 × 10%. After a result, type an operator to continue or a digit to start again. Ans inserts the last result."),
+ P(9,"Memory is separate from Ans. MS stores the current result, MR inserts the stored value, M+ and M− add or subtract the result, and MC clears memory. In a compact window, open Tools."),
+ H(10,"Scientific"),P(11,"Choose Degrees or Radians for trigonometry. Open Functions to insert common operations, or type expressions like sin(30), sqrt(9), root(27, 3), 2^8, 5!, ln(e), or 17 mod 5. Powers associate from right to left."),
+ H(12,"Programmer"),P(13,"Choose a number base, word size, and signed or unsigned interpretation. Use prefixes 0b, 0o, 0d, and 0x to specify a base in an expression. Open Ops for AND, OR, XOR, NOT, and shifts. Bits lets you toggle individual bits in the result, one byte at a time."),
+ P(14,"Programmer arithmetic wraps at the selected word size. Signed mode uses two’s-complement arithmetic, including sign extension when shifting right."),
+ H(15,"Convert"),P(16,"Choose a category, the input unit, and the output unit. Enter a value or expression. Swap reverses the units and converts the last result back if it is still selected."),
+ H(5,"History and copy"),P(6,"Open History or press Ctrl-H to see the latest 16 entries. Activate an entry to recall its expression and settings. Use result inserts the last answer. Copy puts the displayed result on the clipboard. History and memory belong to this window."),
+ H(7,"Precision"),P(8,"Basic, Scientific, and Convert display up to 12 significant digits and keep extra precision for continued calculations. Programmer values are exact at the selected word size. Expressions can contain up to 255 bytes.")};
 static const struct desk_document_block terminal[]={
  T(1,"Terminal"),P(2,"Run command-line tools in a terminal window. Each window owns a separate shell and pseudo-terminal. Resize the window to change the terminal dimensions."),
  H(3,"A few commands"),C(4,"pwd\nls /fat/home\ncat /fat/home/example.txt\nps\ndate"),
