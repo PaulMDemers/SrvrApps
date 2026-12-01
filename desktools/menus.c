@@ -90,6 +90,7 @@ void tool_menu_refresh(struct tool *t) {
             int index=t->table.body.selected;
             if(index>=0 && index<t->file_count && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
                 append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,busy);
+            if(tool_files_wallpaper_enabled(t)) append(items,&count,TOOL_SET_WALLPAPER,"Set as Wallpaper",NULL,busy);
             struct desk_command open_commands[7];files_commands(t,open_commands);
             desk_command_menu(&open_commands[3],&items[count++]);
             desk_command_menu(&open_commands[4],&items[count++]);desk_command_menu(&open_commands[5],&items[count++]);
@@ -237,6 +238,7 @@ void tool_context_open(struct tool *t,int x,int y,int keyboard) {
         if(selected && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
             append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,0);
         append(items,&count,TOOL_OPEN_WITH,"Open With…","Ctrl-Shift-O",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
+        if(tool_files_wallpaper_enabled(t)) append(items,&count,TOOL_SET_WALLPAPER,"Set as Wallpaper",NULL,0);
         append(items,&count,TOOL_COPY_TO,"Copy to…","Ctrl-Shift-C",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_MOVE_TO,"Move to…","Ctrl-Shift-M",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_INFO,"Information…","Ctrl-I",disabled);
