@@ -4,17 +4,27 @@
 #include <srvros/desktop_scale.h>
 #include <string.h>
 static struct desk_rect viewport(struct tool *t) { return (struct desk_rect){16,64,t->window.width-32,t->window.height-108}; }
-static int cursor_extra_rows(int width) { return width>=372?0:72; }
-static int cursor_section_height(int width) { return 164+cursor_extra_rows(width); }
-static int display_section(int width) { return (width>=372?1610:1682)+cursor_section_height(width); }
+enum { DEVICES_BRIGHTNESS=332, DEVICES_SOUND=456, DEVICES_DISPLAY=752 };
+static void select_page(struct tool *t, enum settings_page page);
 static void cursor_controls_sync(struct tool *t) {
     for(unsigned i=0;i<DESK_CURSOR_ICON_COUNT;i++) t->cursor_icons[i].checked=t->preferences.cursor_icon==i;
     desk_slider_set(&t->cursor_scale,t->preferences.cursor_scale);
 }
-struct appearance_metrics { int preview_height,radio_y,chrome_height,selection_y,selection_height,button_y,button_height; };
+struct appearance_metrics {
+    int preview_height,radio_y,chrome_height,selection_y,selection_height,button_y,button_height;
+    int stacked,accent,glass,cursor,scale;
+};
 static struct appearance_metrics appearance_metrics(struct tool *t) {
-    if(viewport(t).h<160) return (struct appearance_metrics){52,92,15,19,9,31,16};
-    return (struct appearance_metrics){68,108,19,26,12,43,18};
+    struct appearance_metrics m=viewport(t).h<160 ?
+        (struct appearance_metrics){.preview_height=52,.radio_y=92,.chrome_height=15,.selection_y=19,.selection_height=9,.button_y=31,.button_height=16} :
+        (struct appearance_metrics){.preview_height=68,.radio_y=108,.chrome_height=19,.selection_y=26,.selection_height=12,.button_y=43,.button_height=18};
+    m.stacked=t->window.width<420;
+    int extra=m.stacked?72:0;
+    m.accent=148;
+    m.glass=m.accent+76+extra;
+    m.cursor=m.glass+76+extra;
+    m.scale=m.cursor+76+extra;
+    return m;
 }
 static int display_selection_fits(const struct tool *t) {
     return desk_scale_valid(t->display_scale) &&
@@ -127,9 +137,9 @@ void tool_settings_display(struct tool *t,const struct desk_packet *p) {
      * pull the user away if they scroll elsewhere during the trial. */
     if(old_phase!=DESK_DISPLAY_TRIAL && next.phase==DESK_DISPLAY_TRIAL) {
         /* If the viewport is exceptionally short, prioritize the buttons. */
-        int section=display_section(t->window.width);
         int height=viewport(t).h;
-        int target=section+(height<144?144-height:0);
+        select_page(t,SETTINGS_DEVICES);
+        int target=DEVICES_DISPLAY+(height<144?144-height:0);
         desk_scrollbar_scroll(&t->settings_scroll,target-t->settings_scroll.offset);
     }
     if(!was_ready || old_phase!=next.phase || geometry_changed || (p->serial && t->display_operation!=DESK_DISPLAY_QUERY)) tool_layout(t);
@@ -159,7 +169,8 @@ void tool_settings_tick(struct tool *t) {
         t->brightness_refresh=0;brightness_request(t,0);
     }
     if(t->brightness_pending && (uint64_t)srv_ticks()-t->brightness_at>500) {
-        t->brightness_pending=0;t->brightness_percent=-1;tool_layout(t);tool_status(t,"Brightness controller did not respond.");
+        t->brightness_pending=0;t->brightness_percent=-1;tool_layout(t);
+        if(t->settings_page==SETTINGS_DEVICES) tool_status(t,"Brightness controller did not respond.");
     }
 }
 void tool_settings_brightness(struct tool *t,const struct desk_packet *p) {
@@ -170,163 +181,265 @@ void tool_settings_brightness(struct tool *t,const struct desk_packet *p) {
     if((old<0)!=(t->brightness_percent<0)) tool_layout(t);
     t->window.dirty=1;
     desk_log("desktools: brightness percent=%d\n",t->brightness_percent);
-    if(t->brightness_percent<0) tool_status(t,"Brightness is unavailable on this system.");
-    else if(t->brightness_serial>1) tool_status(t,"Brightness applied for this session.");
+    if(t->settings_page==SETTINGS_DEVICES) {
+        if(t->brightness_percent<0) tool_status(t,"Brightness is unavailable on this system.");
+        else if(t->brightness_serial>1) tool_status(t,"Brightness applied for this session.");
+    }
 }
+static void settings_controls(struct tool *t) {
+    desk_ui_add(&t->ui,SETTINGS_TABS,DESK_CONTROL_TABS,&t->settings_tabs,NULL);
+    switch(t->settings_page) {
+    case SETTINGS_APPEARANCE: {
+        static const char *appearance[]={"Blue","Graphite","Teal","Solid","Subtle","Clear"};
+        static const char *icons[]={"Arrow","Triangle","Crosshair"};
+        for(unsigned i=0;i<3;i++)
+            desk_ui_add(&t->ui,SETTINGS_STYLE_SILVER+i,DESK_CONTROL_CHECK,&t->checks[19+i],"");
+        for(unsigned i=0;i<6;i++)
+            desk_ui_add(&t->ui,SETTINGS_ACCENT_BLUE+i,DESK_CONTROL_CHECK,&t->checks[13+i],appearance[i]);
+        for(unsigned i=0;i<DESK_CURSOR_ICON_COUNT;i++)
+            desk_ui_add(&t->ui,SETTINGS_CURSOR_ICON+i,DESK_CONTROL_CHECK,&t->cursor_icons[i],icons[i]);
+        desk_ui_add(&t->ui,SETTINGS_CURSOR_SCALE,DESK_CONTROL_SLIDER,&t->cursor_scale,NULL);
+        break;
+    }
+    case SETTINGS_WALLPAPER:
+        for(unsigned i=0;i<DESK_WALLPAPER_COUNT;i++)
+            desk_ui_add(&t->ui,SETTINGS_WALLPAPER_FIRST+i,DESK_CONTROL_BUTTON,&t->wallpapers[i],NULL);
+        break;
+    case SETTINGS_GENERAL: {
+        static const char *labels[]={"Standard","Larger","24-hour clock","Show date"};
+        for(unsigned i=0;i<4;i++) desk_ui_add(&t->ui,i+1,DESK_CONTROL_CHECK,&t->checks[i],labels[i]);
+        desk_ui_add(&t->ui,TOOL_NAME,DESK_CONTROL_EDIT,&t->name,NULL);
+        desk_ui_add(&t->ui,8,DESK_CONTROL_BUTTON,&t->buttons[0],"Apply");
+        desk_ui_add(&t->ui,9,DESK_CONTROL_BUTTON,&t->buttons[1],"UTC");
+        break;
+    }
+    case SETTINGS_DEVICES:
+        desk_ui_add(&t->ui,SETTINGS_POINTER_SPEED,DESK_CONTROL_SLIDER,&t->pointer_speed,NULL);
+        desk_ui_add(&t->ui,SETTINGS_POINTER_ACCELERATION,DESK_CONTROL_CHECK,&t->checks[7],"Accelerate fast swipes");
+        desk_ui_add(&t->ui,SETTINGS_DISABLE_WHILE_TYPING,DESK_CONTROL_CHECK,&t->checks[8],"Disable while typing");
+        desk_ui_add(&t->ui,SETTINGS_TAP_CLICK,DESK_CONTROL_CHECK,&t->checks[9],"Tap to click");
+        desk_ui_add(&t->ui,SETTINGS_TWO_FINGER_TAP,DESK_CONTROL_CHECK,&t->checks[10],"Two-finger tap to right-click");
+        desk_ui_add(&t->ui,SETTINGS_WIFI,DESK_CONTROL_BUTTON,&t->buttons[23],"Wi-Fi");
+        desk_ui_add(&t->ui,SETTINGS_BRIGHTNESS,DESK_CONTROL_SLIDER,&t->brightness,NULL);
+        desk_ui_add(&t->ui,SETTINGS_AUDIO_VOLUME,DESK_CONTROL_SLIDER,&t->audio_volume,NULL);
+        desk_ui_add(&t->ui,SETTINGS_AUDIO_SPEAKERS,DESK_CONTROL_CHECK,&t->checks[11],"Speakers");
+        desk_ui_add(&t->ui,SETTINGS_AUDIO_HEADPHONES,DESK_CONTROL_CHECK,&t->checks[12],"Headphones");
+        desk_ui_add(&t->ui,SETTINGS_AUDIO_TEST,DESK_CONTROL_BUTTON,&t->buttons[16],"Test sound");
+        desk_ui_add(&t->ui,SETTINGS_AUDIO_STOP,DESK_CONTROL_BUTTON,&t->buttons[17],"Stop");
+        desk_ui_add(&t->ui,SETTINGS_DISPLAY_MODE,DESK_CONTROL_BUTTON,&t->buttons[18],"Next resolution");
+        desk_ui_add(&t->ui,SETTINGS_DISPLAY_SCALE,DESK_CONTROL_BUTTON,&t->buttons[19],"Change scale");
+        desk_ui_add(&t->ui,SETTINGS_DISPLAY_APPLY,DESK_CONTROL_BUTTON,&t->buttons[20],"Apply");
+        desk_ui_add(&t->ui,SETTINGS_DISPLAY_KEEP,DESK_CONTROL_BUTTON,&t->buttons[21],"Keep");
+        desk_ui_add(&t->ui,SETTINGS_DISPLAY_REVERT,DESK_CONTROL_BUTTON,&t->buttons[22],"Revert");
+        break;
+    case SETTINGS_PAGE_COUNT:
+        break;
+    }
+}
+
+static void select_page(struct tool *t, enum settings_page page) {
+    if(page==t->settings_page) return;
+    int active=t->ui.active;
+    desk_ui_focus(&t->ui,0);
+    tool_settings_pointer(t,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL});
+    t->settings_offsets[t->settings_page]=t->settings_scroll.offset;
+    t->settings_page=page;
+    desk_tabs_select(&t->settings_tabs,(unsigned)page+1);
+    desk_ui_init(&t->ui);
+    desk_ui_window_focus(&t->ui,active);
+    t->settings_scroll=(struct desk_scrollbar){.offset=t->settings_offsets[page]};
+    settings_controls(t);
+    tool_layout(t);
+    desk_ui_focus(&t->ui,SETTINGS_TABS);
+}
+
 void tool_settings_init(struct tool *t) {
     t->audio_wanted_volume=-1;
     desk_slider_init(&t->audio_volume);desk_slider_range(&t->audio_volume,0,100,1);
     t->brightness_percent=-1;desk_slider_init(&t->brightness);desk_slider_range(&t->brightness,5,100,1);
     t->preferences=desk_preferences_default();t->preferences_status=DESK_PREF_LOADING;offset_text(t);
-    for(unsigned i=0;i<3;i++) desk_ui_add(&t->ui,SETTINGS_STYLE_SILVER+i,DESK_CONTROL_CHECK,&t->checks[19+i],"");
-    static const char *appearance[]={"Blue","Graphite","Teal","Solid","Subtle","Clear"};
-    for(unsigned i=0;i<6;i++) desk_ui_add(&t->ui,SETTINGS_ACCENT_BLUE+i,DESK_CONTROL_CHECK,&t->checks[13+i],appearance[i]);
-    static const char *labels[]={"Standard","Larger","24-hour clock","Show date","Blue","Sand","Slate"};
-    for(unsigned i=0;i<7;i++) desk_ui_add(&t->ui,i+1,DESK_CONTROL_CHECK,&t->checks[i],labels[i]);
     desk_slider_init(&t->pointer_speed);desk_slider_range(&t->pointer_speed,1,5,1);
-    desk_ui_add(&t->ui,TOOL_NAME,DESK_CONTROL_EDIT,&t->name,NULL);
-    desk_ui_add(&t->ui,8,DESK_CONTROL_BUTTON,&t->buttons[0],"Apply");
-    desk_ui_add(&t->ui,9,DESK_CONTROL_BUTTON,&t->buttons[1],"UTC");
-    desk_ui_add(&t->ui,SETTINGS_POINTER_SPEED,DESK_CONTROL_SLIDER,&t->pointer_speed,NULL);
-    desk_ui_add(&t->ui,SETTINGS_POINTER_ACCELERATION,DESK_CONTROL_CHECK,&t->checks[7],"Accelerate fast swipes");
-    desk_ui_add(&t->ui,SETTINGS_DISABLE_WHILE_TYPING,DESK_CONTROL_CHECK,&t->checks[8],"Disable while typing");
-    desk_ui_add(&t->ui,SETTINGS_TAP_CLICK,DESK_CONTROL_CHECK,&t->checks[9],"Tap to click");
-    desk_ui_add(&t->ui,SETTINGS_TWO_FINGER_TAP,DESK_CONTROL_CHECK,&t->checks[10],"Two-finger tap to right-click");
-    static const char *icons[]={"Arrow","Triangle","Crosshair"};
-    for(unsigned i=0;i<DESK_CURSOR_ICON_COUNT;i++)
-        desk_ui_add(&t->ui,SETTINGS_CURSOR_ICON+i,DESK_CONTROL_CHECK,&t->cursor_icons[i],icons[i]);
     desk_slider_init(&t->cursor_scale);
     desk_slider_range(&t->cursor_scale,DESK_CURSOR_SCALE_MIN,DESK_CURSOR_SCALE_MAX,DESK_CURSOR_SCALE_STEP);
-    desk_ui_add(&t->ui,SETTINGS_CURSOR_SCALE,DESK_CONTROL_SLIDER,&t->cursor_scale,NULL);
-    desk_ui_add(&t->ui,SETTINGS_BRIGHTNESS,DESK_CONTROL_SLIDER,&t->brightness,NULL);
-    desk_ui_add(&t->ui,SETTINGS_AUDIO_VOLUME,DESK_CONTROL_SLIDER,&t->audio_volume,NULL);
-    desk_ui_add(&t->ui,SETTINGS_AUDIO_SPEAKERS,DESK_CONTROL_CHECK,&t->checks[11],"Speakers");
-    desk_ui_add(&t->ui,SETTINGS_AUDIO_HEADPHONES,DESK_CONTROL_CHECK,&t->checks[12],"Headphones");
-    desk_ui_add(&t->ui,SETTINGS_AUDIO_TEST,DESK_CONTROL_BUTTON,&t->buttons[16],"Test sound");
-    desk_ui_add(&t->ui,SETTINGS_AUDIO_STOP,DESK_CONTROL_BUTTON,&t->buttons[17],"Stop");
-    desk_ui_add(&t->ui,SETTINGS_DISPLAY_MODE,DESK_CONTROL_BUTTON,&t->buttons[18],"Next resolution");
-    desk_ui_add(&t->ui,SETTINGS_DISPLAY_SCALE,DESK_CONTROL_BUTTON,&t->buttons[19],"Change scale");
-    desk_ui_add(&t->ui,SETTINGS_DISPLAY_APPLY,DESK_CONTROL_BUTTON,&t->buttons[20],"Apply");
-    desk_ui_add(&t->ui,SETTINGS_DISPLAY_KEEP,DESK_CONTROL_BUTTON,&t->buttons[21],"Keep");
-    desk_ui_add(&t->ui,SETTINGS_DISPLAY_REVERT,DESK_CONTROL_BUTTON,&t->buttons[22],"Revert");
-    desk_ui_add(&t->ui,SETTINGS_WIFI,DESK_CONTROL_BUTTON,&t->buttons[23],"Wi-Fi");
+    desk_tabs_init(&t->settings_tabs);
+    t->settings_page=SETTINGS_APPEARANCE;
+    settings_controls(t);
+    desk_log("desktools: settings pages=%u\n",(unsigned)SETTINGS_PAGE_COUNT);
     tool_status(t,"Loading saved preferences…");
 }
-void tool_settings_layout(struct tool *t) {
-    struct desk_rect view=viewport(t);
-    int old_limit=desk_scrollbar_limit(&t->settings_scroll);
-    int at_bottom=old_limit>0 && t->settings_scroll.offset==old_limit;
-    int w=t->window.width;
-    desk_scrollbar_configure(&t->settings_scroll,(struct desk_rect){w-28,view.y,12,view.h},
-        (w>=372?1912:1984)+cursor_section_height(w),view.h);
-    if(at_bottom) desk_scrollbar_scroll(&t->settings_scroll,desk_scrollbar_limit(&t->settings_scroll));
-    int top=64-t->settings_scroll.offset;
-    int column=(w-64)/3;struct appearance_metrics metrics=appearance_metrics(t);
-    for(int i=0;i<3;i++)
-        desk_check_configure(&t->checks[19+i],(struct desk_rect){24+i*column,top+metrics.radio_y,column,32},
-            visible(t,top+metrics.radio_y,32),t->preferences.theme_style==(unsigned)i,1);
-    for(int i=0;i<6;i++) {
-        int row=top+180+i*36+(i>=3?32:0);
-        desk_check_configure(&t->checks[13+i],(struct desk_rect){24,row,w-64,32},visible(t,row,32),
-            i<3?t->preferences.theme_accent==(unsigned)i:t->preferences.glass_level==(unsigned)(i-3),1);
-    }
-    int y=top+440;
-    desk_check_configure(&t->checks[0],(struct desk_rect){24,y+52,112,32},visible(t,y+52,32),t->preferences.text_size==16,1);
-    desk_check_configure(&t->checks[1],(struct desk_rect){148,y+52,96,32},visible(t,y+52,32),t->preferences.text_size==20,1);
-    desk_check_configure(&t->checks[2],(struct desk_rect){24,y+172,w-64,30},visible(t,y+172,30),(t->preferences.clock_flags&DESK_CLOCK_24H)!=0,0);
-    desk_check_configure(&t->checks[3],(struct desk_rect){24,y+208,w-64,30},visible(t,y+208,30),(t->preferences.clock_flags&DESK_CLOCK_DATE)!=0,0);
-    desk_edit_configure(&t->name,(struct desk_rect){24,y+284,112,34},&desk_font_16,visible(t,y+284,34));
-    desk_button_configure(&t->buttons[23],(struct desk_rect){w-112,16,88,30},1);
-    desk_button_configure(&t->buttons[0],(struct desk_rect){148,y+285,w>=372?112:w-184,32},visible(t,y+285,32));
-    desk_button_configure(&t->buttons[1],(struct desk_rect){272,y+285,64,32},visible(t,y+285,32) && w>=372);
+
+static void appearance_layout(struct tool *t,int top,struct appearance_metrics m) {
+    int width=t->window.width-64,column=width/3;
     for(int i=0;i<3;i++) {
-        int row=y+394+(w>=372?0:i*36);
-        desk_check_configure(&t->checks[i+4],(struct desk_rect){24+(w>=372?i*100:0),row,92,32},
-            visible(t,row,32),t->preferences.wallpaper==(unsigned)i,1);
+        desk_check_configure(&t->checks[19+i],(struct desk_rect){24+i*column,top+m.radio_y,column,32},
+            visible(t,top+m.radio_y,32),t->preferences.theme_style==(unsigned)i,1);
+        int x=24+(m.stacked?0:i*column),w=m.stacked?width:column,dy=m.stacked?i*36:0;
+        int row=top+m.accent+36+dy;
+        desk_check_configure(&t->checks[13+i],(struct desk_rect){x,row,w,32},
+            visible(t,row,32),t->preferences.theme_accent==(unsigned)i,1);
+        row=top+m.glass+36+dy;
+        desk_check_configure(&t->checks[16+i],(struct desk_rect){x,row,w,32},
+            visible(t,row,32),t->preferences.glass_level==(unsigned)i,1);
+        row=top+m.cursor+36+dy;
+        desk_check_configure(&t->cursor_icons[i],(struct desk_rect){x,row,w,32},
+            visible(t,row,32),t->preferences.cursor_icon==(unsigned)i,1);
     }
-    int py=y+(w>=372?460:532);
-    int below=py+cursor_section_height(w);
-    int display=top+display_section(w),ready=t->display_ready && (!t->display_pending || t->display_operation==DESK_DISPLAY_QUERY);
+    int row=top+m.scale+36;
+    desk_slider_configure(&t->cursor_scale,(struct desk_rect){24,row,width-8,32},visible(t,row,32));
+    desk_slider_set(&t->cursor_scale,t->preferences.cursor_scale);
+}
+
+enum { WALLPAPER_CARD_HEIGHT=104, WALLPAPER_GAP=12 };
+static int wallpaper_columns(int width) { return width<380?2:3; }
+
+static void wallpaper_layout(struct tool *t,int top,int columns) {
+    int width=(t->window.width-64-(columns-1)*WALLPAPER_GAP)/columns;
+    for(int i=0;i<DESK_WALLPAPER_COUNT;i++) {
+        struct desk_rect card={24+(i%columns)*(width+WALLPAPER_GAP),
+            top+12+(i/columns)*(WALLPAPER_CARD_HEIGHT+WALLPAPER_GAP),width,WALLPAPER_CARD_HEIGHT};
+        desk_button_configure(&t->wallpapers[i],card,visible(t,card.y,card.h));
+    }
+}
+
+static void general_layout(struct tool *t,int top) {
+    int w=t->window.width;
+    desk_check_configure(&t->checks[0],(struct desk_rect){24,top+52,112,32},visible(t,top+52,32),t->preferences.text_size==16,1);
+    desk_check_configure(&t->checks[1],(struct desk_rect){148,top+52,96,32},visible(t,top+52,32),t->preferences.text_size==20,1);
+    desk_check_configure(&t->checks[2],(struct desk_rect){24,top+172,w-64,30},visible(t,top+172,30),(t->preferences.clock_flags&DESK_CLOCK_24H)!=0,0);
+    desk_check_configure(&t->checks[3],(struct desk_rect){24,top+208,w-64,30},visible(t,top+208,30),(t->preferences.clock_flags&DESK_CLOCK_DATE)!=0,0);
+    desk_edit_configure(&t->name,(struct desk_rect){24,top+284,112,34},&desk_font_16,visible(t,top+284,34));
+    desk_button_configure(&t->buttons[0],(struct desk_rect){148,top+285,w>=372?112:w-184,32},visible(t,top+285,32));
+    desk_button_configure(&t->buttons[1],w>=372?(struct desk_rect){272,top+285,64,32}:(struct desk_rect){0},visible(t,top+285,32) && w>=372);
+}
+
+static void devices_layout(struct tool *t,int top) {
+    int w=t->window.width,display=top+DEVICES_DISPLAY,sound=top+DEVICES_SOUND,brightness=top+DEVICES_BRIGHTNESS;
+    int ready=t->display_ready && (!t->display_pending || t->display_operation==DESK_DISPLAY_QUERY);
     int trial=t->display.phase==DESK_DISPLAY_TRIAL;
     desk_button_configure(&t->buttons[18],(struct desk_rect){24,display+72,140,32},ready && !trial && (t->display.capabilities&DESK_DISPLAY_CAP_MODE_SET) && t->display.mode_count>1 && visible(t,display+72,32));
     desk_button_configure(&t->buttons[19],(struct desk_rect){172,display+72,w-208<140?w-208:140,32},ready && !trial && (t->display.capabilities&DESK_DISPLAY_CAP_SCALE) && visible(t,display+72,32));
     desk_button_configure(&t->buttons[20],trial?(struct desk_rect){0}:(struct desk_rect){24,display+112,88,32},ready && !trial && t->display_selection_dirty && display_selection_fits(t) && visible(t,display+112,32));
     desk_button_configure(&t->buttons[21],!trial?(struct desk_rect){0}:(struct desk_rect){24,display+112,88,32},ready && trial && visible(t,display+112,32));
     desk_button_configure(&t->buttons[22],!trial?(struct desk_rect){0}:(struct desk_rect){120,display+112,88,32},ready && trial && visible(t,display+112,32));
-    int sound=below+420,available=audio_available(t),controls=available && !(t->audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY);
+    int available=audio_available(t),controls=available && !(t->audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY);
     desk_slider_configure(&t->audio_volume,(struct desk_rect){24,sound+76,w-72,32},controls && visible(t,sound+76,32));
     desk_check_configure(&t->checks[11],(struct desk_rect){24,sound+120,120,32},controls && visible(t,sound+120,32),t->audio.output==0,1);
     desk_check_configure(&t->checks[12],(struct desk_rect){156,sound+120,w-200,32},controls && (t->audio.capabilities&SRV_AUDIO_CAP_HEADPHONES) && visible(t,sound+120,32),t->audio.output==1,1);
     desk_button_configure(&t->buttons[16],(struct desk_rect){24,sound+164,128,32},controls && visible(t,sound+164,32));
     desk_button_configure(&t->buttons[17],(struct desk_rect){164,sound+164,80,32},available && visible(t,sound+164,32));
-    desk_slider_configure(&t->pointer_speed,(struct desk_rect){24,py+40,w-72,32},visible(t,py+40,32));
+    desk_slider_configure(&t->pointer_speed,(struct desk_rect){24,top+40,w-72,32},visible(t,top+40,32));
     desk_slider_set(&t->pointer_speed,t->preferences.pointer_speed);
-    desk_slider_configure(&t->brightness,(struct desk_rect){24,below+332,w-72,32},t->brightness_percent>=0 && visible(t,below+332,32));
-    desk_check_configure(&t->checks[9],(struct desk_rect){24,py+208,w-64,32},visible(t,py+208,32),t->preferences.tap_to_click,0);
-    desk_check_configure(&t->checks[10],(struct desk_rect){24,py+248,w-64,32},visible(t,py+248,32),t->preferences.two_finger_tap,0);
-    desk_check_configure(&t->checks[8],(struct desk_rect){24,py+128,w-64,32},visible(t,py+128,32),t->preferences.disable_while_typing,0);
-    desk_check_configure(&t->checks[7],(struct desk_rect){24,py+88,w-64,32},visible(t,py+88,32),t->preferences.pointer_acceleration,0);
-    int stacked=cursor_extra_rows(w)!=0;
-    for(int i=0;i<DESK_CURSOR_ICON_COUNT;i++) {
-        int row=py+328+(stacked?i*36:0);
-        struct desk_rect frame={24+(stacked?0:i*column),row,stacked?w-64:column,32};
-        desk_check_configure(&t->cursor_icons[i],frame,visible(t,row,32),t->preferences.cursor_icon==(unsigned)i,1);
-    }
-    int scale_row=py+412+cursor_extra_rows(w);
-    desk_slider_configure(&t->cursor_scale,(struct desk_rect){24,scale_row,w-72,32},visible(t,scale_row,32));
-    desk_slider_set(&t->cursor_scale,t->preferences.cursor_scale);
+    desk_slider_configure(&t->brightness,(struct desk_rect){24,brightness+36,w-72,32},t->brightness_percent>=0 && visible(t,brightness+36,32));
+    desk_check_configure(&t->checks[7],(struct desk_rect){24,top+88,w-64,32},visible(t,top+88,32),t->preferences.pointer_acceleration,0);
+    desk_check_configure(&t->checks[8],(struct desk_rect){24,top+128,w-64,32},visible(t,top+128,32),t->preferences.disable_while_typing,0);
+    desk_check_configure(&t->checks[9],(struct desk_rect){24,top+208,w-64,32},visible(t,top+208,32),t->preferences.tap_to_click,0);
+    desk_check_configure(&t->checks[10],(struct desk_rect){24,top+248,w-64,32},visible(t,top+248,32),t->preferences.two_finger_tap,0);
+    desk_button_configure(&t->buttons[23],(struct desk_rect){24,top+288,88,32},visible(t,top+288,32));
 }
-void tool_settings_draw(struct tool *t,struct desk_canvas *c) {
-    struct desk_theme resolved=desk_app_theme(&t->window);const struct desk_theme *theme=&resolved;struct desk_rect old=c->clip,view=viewport(t);
-    desk_text(c,theme->heading,24,20,"Desktop settings",theme->text);
-    desk_clip(c,desk_intersect(old,(struct desk_rect){view.x,view.y,view.w-16,view.h}));
-    int top=64-t->settings_scroll.offset;
-    desk_label_draw(c,(struct desk_rect){24,top+4,c->width-64,28},theme->body,"Appearance",theme->text);
-    int column=(t->window.width-64)/3;struct appearance_metrics metrics=appearance_metrics(t);
+
+void tool_settings_layout(struct tool *t) {
+    static const struct desk_tab tabs[]={
+        {SETTINGS_APPEARANCE+1,"Appearance",0},{SETTINGS_WALLPAPER+1,"Wallpaper",0},
+        {SETTINGS_GENERAL+1,"General",0},{SETTINGS_DEVICES+1,"Devices",0}
+    };
+    static const struct desk_tab compact[]={
+        {SETTINGS_APPEARANCE+1,"Look",0},{SETTINGS_WALLPAPER+1,"Walls",0},
+        {SETTINGS_GENERAL+1,"Prefs",0},{SETTINGS_DEVICES+1,"Gear",0}
+    };
+    struct desk_rect view=viewport(t);
+    int w=t->window.width,columns=wallpaper_columns(w);
+    int tab_space=(w-32)/SETTINGS_PAGE_COUNT-16;
+    const struct desk_tab *items=tab_space<desk_text_width(&desk_font_16,tabs[0].label)?compact:tabs;
+    if(strcmp(t->settings_tabs.items[0].label,items[0].label)) desk_tabs_items(&t->settings_tabs,items,SETTINGS_PAGE_COUNT);
+    desk_tabs_configure(&t->settings_tabs,(struct desk_rect){16,16,w-32,32},1);
+    struct appearance_metrics appearance=appearance_metrics(t);
+    const int heights[]={
+        [SETTINGS_APPEARANCE]=appearance.scale+76,
+        [SETTINGS_WALLPAPER]=12+((DESK_WALLPAPER_COUNT+columns-1)/columns)*(WALLPAPER_CARD_HEIGHT+WALLPAPER_GAP),
+        [SETTINGS_GENERAL]=366,
+        [SETTINGS_DEVICES]=DEVICES_DISPLAY+218
+    };
+    int old_limit=desk_scrollbar_limit(&t->settings_scroll);
+    int at_bottom=old_limit>0 && t->settings_scroll.offset==old_limit;
+    desk_scrollbar_configure(&t->settings_scroll,(struct desk_rect){w-28,view.y,12,view.h},heights[t->settings_page],view.h);
+    if(at_bottom) desk_scrollbar_scroll(&t->settings_scroll,desk_scrollbar_limit(&t->settings_scroll));
+    int top=view.y-t->settings_scroll.offset;
+    switch(t->settings_page) {
+    case SETTINGS_APPEARANCE: appearance_layout(t,top,appearance); break;
+    case SETTINGS_WALLPAPER: wallpaper_layout(t,top,columns); break;
+    case SETTINGS_GENERAL: general_layout(t,top); break;
+    case SETTINGS_DEVICES: devices_layout(t,top); break;
+    case SETTINGS_PAGE_COUNT: break;
+    }
+}
+static void appearance_draw(struct tool *t,struct desk_canvas *c,const struct desk_theme *theme,int top) {
+    int column=(t->window.width-64)/3;
+    struct appearance_metrics m=appearance_metrics(t);
     static const char *styles[]={"Silver","Aero","Aqua"};
+    desk_label_draw(c,(struct desk_rect){24,top+4,c->width-64,28},theme->body,"Theme",theme->text);
     for(int i=0;i<3;i++) {
-        desk_label_draw(c,(struct desk_rect){24+i*column+22,top+metrics.radio_y+(32-theme->body->line_height)/2,column-22,theme->body->line_height},theme->body,styles[i],theme->text);
+        desk_label_draw(c,(struct desk_rect){24+i*column+22,top+m.radio_y+(32-theme->body->line_height)/2,column-22,theme->body->line_height},theme->body,styles[i],theme->text);
         struct desk_theme preview;
         if(desk_theme_configure_style(&preview,(unsigned)i,t->preferences.theme_accent,t->preferences.glass_level,16)) continue;
-        int x=24+i*column;
-        struct desk_rect window={x+2,top+36,column-8,metrics.preview_height};
+        struct desk_rect window={26+i*column,top+36,column-8,m.preview_height};
         desk_theme_panel(c,window,&preview,0,0);
-        desk_theme_glass(c,(struct desk_rect){window.x+1,window.y+1,window.w-2,metrics.chrome_height},preview.chrome_top,preview.chrome_bottom,preview.glass_alpha,preview.corner_radius);
-        desk_theme_selection(c,(struct desk_rect){window.x+7,window.y+metrics.selection_y,window.w-14,metrics.selection_height},&preview);
+        desk_theme_glass(c,(struct desk_rect){window.x+1,window.y+1,window.w-2,m.chrome_height},preview.chrome_top,preview.chrome_bottom,preview.glass_alpha,preview.corner_radius);
+        desk_theme_selection(c,(struct desk_rect){window.x+7,window.y+m.selection_y,window.w-14,m.selection_height},&preview);
         struct desk_button sample={0};
-        desk_button_configure(&sample,(struct desk_rect){window.x+7,window.y+metrics.button_y,window.w-14,metrics.button_height},1);
+        desk_button_configure(&sample,(struct desk_rect){window.x+7,window.y+m.button_y,window.w-14,m.button_height},1);
         desk_button_draw(c,&sample,"",&preview);
     }
-    desk_label_draw(c,(struct desk_rect){24,top+148,c->width-64,28},theme->body,"Accent color",theme->text);
-    desk_label_draw(c,(struct desk_rect){24,top+292,c->width-64,28},theme->body,"Window glass",theme->text);
-    int y=top+440;
-    desk_label_draw(c,(struct desk_rect){24,y+4,c->width-64,28},theme->body,"Document text size",theme->text);
-    desk_label_draw(c,(struct desk_rect){24,y+98,c->width-64,32},t->body_size==20?theme->heading:theme->body,
-        "The quick brown fox jumps over the lazy dog.",theme->text);
-    desk_label_draw(c,(struct desk_rect){24,y+140,c->width-64,28},theme->body,"Menu-bar clock",theme->text);
-    desk_label_draw(c,(struct desk_rect){24,y+250,c->width-64,28},theme->body,"Fixed UTC offset (±HH:MM)",theme->text);
-    desk_label_draw(c,(struct desk_rect){24,y+326,c->width-64,28},theme->body,"Daylight-saving changes are manual.",theme->muted);
-    desk_label_draw(c,(struct desk_rect){24,y+360,c->width-64,28},theme->body,"Desktop color",theme->text);
-    int py=y+(t->window.width>=372?460:532);char label[64];
-    snprintf(label,sizeof(label),"Trackpad speed: %u of 5",t->preferences.pointer_speed);
-    desk_label_draw(c,(struct desk_rect){24,py,c->width-64,28},theme->body,label,theme->text);
-    desk_label_draw(c,(struct desk_rect){24,py+168,c->width-64,28},theme->body,"Off: type and move together.",theme->muted);
-    desk_label_draw(c,(struct desk_rect){24,py+292,c->width-64,28},theme->body,"Cursor shape",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+m.accent,c->width-64,28},theme->body,"Accent color",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+m.glass,c->width-64,28},theme->body,"Window glass",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+m.cursor,c->width-64,28},theme->body,"Cursor shape",theme->text);
+    char label[32];
     snprintf(label,sizeof(label),"Cursor scale: %u%%",t->preferences.cursor_scale);
-    desk_label_draw(c,(struct desk_rect){24,py+376+cursor_extra_rows(t->window.width),c->width-64,28},theme->body,label,theme->text);
-    int below=py+cursor_section_height(t->window.width);
+    desk_label_draw(c,(struct desk_rect){24,top+m.scale,c->width-64,28},theme->body,label,theme->text);
+}
+
+static void wallpaper_draw(struct tool *t,struct desk_canvas *c,const struct desk_theme *theme) {
+    for(unsigned i=0;i<DESK_WALLPAPER_COUNT;i++) {
+        const struct desk_wallpaper *wallpaper=desk_wallpaper_preset(i);
+        struct desk_rect card=t->wallpapers[i].frame;
+        int selected=t->preferences.wallpaper==i;
+        struct desk_rect preview={card.x+6,card.y+6,card.w-12,card.h-36};
+        desk_theme_gradient(c,preview,wallpaper->top,wallpaper->bottom);
+        int label_y=card.y+card.h-25;
+        if(selected) {
+            desk_fill(c,(struct desk_rect){preview.x,preview.y+preview.h,preview.w,2},theme->accent);
+            desk_checkmark_draw(c,card.x+9,label_y+8,theme->accent);
+        }
+        desk_label_draw(c,(struct desk_rect){card.x+28,label_y,card.w-34,22},theme->body,wallpaper->name,theme->text);
+    }
+}
+
+static void general_draw(struct tool *t,struct desk_canvas *c,const struct desk_theme *theme,int top) {
+    desk_label_draw(c,(struct desk_rect){24,top+4,c->width-64,28},theme->body,"Document text size",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+98,c->width-64,32},t->body_size==20?theme->heading:theme->body,
+        "The quick brown fox jumps over the lazy dog.",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+140,c->width-64,28},theme->body,"Menu-bar clock",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+250,c->width-64,28},theme->body,"Fixed UTC offset (±HH:MM)",theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+326,c->width-64,28},theme->body,"Daylight-saving changes are manual.",theme->muted);
+}
+
+static void devices_draw(struct tool *t,struct desk_canvas *c,const struct desk_theme *theme,int top) {
+    char label[64];
+    snprintf(label,sizeof(label),"Trackpad speed: %u of 5",t->preferences.pointer_speed);
+    desk_label_draw(c,(struct desk_rect){24,top,c->width-64,28},theme->body,label,theme->text);
+    desk_label_draw(c,(struct desk_rect){24,top+168,c->width-64,28},theme->body,"Off: type and move together.",theme->muted);
+    int brightness=top+DEVICES_BRIGHTNESS;
     if(t->brightness_percent>=0) snprintf(label,sizeof(label),"Display brightness: %d%%",t->brightness_percent);
     else snprintf(label,sizeof(label),"Display brightness: unavailable");
-    desk_label_draw(c,(struct desk_rect){24,below+296,c->width-64,28},theme->body,label,theme->text);
-    desk_label_draw(c,(struct desk_rect){24,below+372,c->width-64,28},theme->body,"5–100% · applies to this session",theme->muted);
-    int sound=below+420;
+    desk_label_draw(c,(struct desk_rect){24,brightness,c->width-64,28},theme->body,label,theme->text);
+    desk_label_draw(c,(struct desk_rect){24,brightness+76,c->width-64,28},theme->body,"5–100% · applies to this session",theme->muted);
+    int sound=top+DEVICES_SOUND;
     static const char *states[]={"Sound · not enabled","Sound · unavailable","Sound · ready","Sound · playing","Sound · device error"};
     desk_label_draw(c,(struct desk_rect){24,sound,c->width-64,28},theme->body,states[t->audio.state<=SRV_AUDIO_FAULT?t->audio.state:SRV_AUDIO_FAULT],theme->text);
     snprintf(label,sizeof(label),"Output volume: %d%%",t->audio_volume.value);
     desk_label_draw(c,(struct desk_rect){24,sound+40,c->width-64,28},theme->body,label,theme->text);
     desk_label_draw(c,(struct desk_rect){24,sound+212,c->width-64,28},theme->body,(t->audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY)?"Stop playback to change sound settings.":"A short, quiet test tone",theme->muted);
     desk_label_draw(c,(struct desk_rect){24,sound+248,c->width-64,28},theme->body,(t->audio.capabilities&SRV_AUDIO_CAP_JACK_SENSE)?(t->audio.headphone_present?"Headphones connected.":"No headphones detected."):(t->audio.capabilities&SRV_AUDIO_CAP_HEADPHONES)?"Choose headphones after plugging them in.":audio_available(t)?"Speaker output only.":"Sound output is unavailable in this session.",theme->muted);
-    int display=top+display_section(t->window.width);
+    int display=top+DEVICES_DISPLAY;
     desk_label_draw(c,(struct desk_rect){24,display,c->width-64,28},theme->body,"Display",theme->text);
     if(t->display_ready) snprintf(label,sizeof(label),"Current: %u x %u · %s",t->display.width,t->display.height,desk_scale_label(t->display.scale));
     else snprintf(label,sizeof(label),"Display information unavailable");
@@ -337,9 +450,24 @@ void tool_settings_draw(struct tool *t,struct desk_canvas *c) {
     desk_label_draw(c,(struct desk_rect){24,display+152,c->width-64,28},theme->body,label,theme->muted);
     if(t->display_ready && t->display_selection_dirty && !display_selection_fits(t))
         desk_label_draw(c,(struct desk_rect){24,display+184,c->width-64,28},theme->body,"This scale needs a higher resolution.",theme->muted);
-    desk_ui_draw(c,&t->ui,theme);c->clip=old;
-    desk_button_draw(c,&t->buttons[23],"Wi-Fi",theme);
-    if(desk_scrollbar_limit(&t->settings_scroll)>0) desk_scrollbar_draw(c,&t->settings_scroll,theme);
+}
+
+void tool_settings_draw(struct tool *t,struct desk_canvas *c) {
+    struct desk_theme theme=desk_app_theme(&t->window);
+    struct desk_rect old=c->clip,view=viewport(t);
+    desk_clip(c,desk_intersect(old,(struct desk_rect){view.x,view.y,view.w-16,view.h}));
+    int top=view.y-t->settings_scroll.offset;
+    switch(t->settings_page) {
+    case SETTINGS_APPEARANCE: appearance_draw(t,c,&theme,top); break;
+    case SETTINGS_GENERAL: general_draw(t,c,&theme,top); break;
+    case SETTINGS_DEVICES: devices_draw(t,c,&theme,top); break;
+    case SETTINGS_WALLPAPER: case SETTINGS_PAGE_COUNT: break;
+    }
+    desk_ui_draw(c,&t->ui,&theme);
+    if(t->settings_page==SETTINGS_WALLPAPER) wallpaper_draw(t,c,&theme);
+    c->clip=old;
+    desk_tabs_draw(c,&t->settings_tabs,&theme);
+    if(desk_scrollbar_limit(&t->settings_scroll)>0) desk_scrollbar_draw(c,&t->settings_scroll,&theme);
 }
 static void request(struct tool *t,const struct desk_preferences *value,unsigned mask) {
     if(desk_app_preferences(&t->window,value,mask)) {
@@ -353,6 +481,11 @@ static void request(struct tool *t,const struct desk_preferences *value,unsigned
     tool_status(t,"Applying preference…");
 }
 void tool_settings_action(struct tool *t,struct desk_action a) {
+    if(a.id==SETTINGS_TABS) {
+        unsigned selected=desk_tabs_selected(&t->settings_tabs);
+        if((a.flags&DESK_WIDGET_CHANGED) && selected) select_page(t,selected-1);
+        return;
+    }
     int activated=(a.flags&DESK_WIDGET_ACTIVATED)!=0;
     struct desk_preferences value=t->preferences;
     if(activated && a.id==SETTINGS_WIFI) tool_launch(t,DESK_APP_SETTINGS,"--wifi");
@@ -408,7 +541,10 @@ void tool_settings_action(struct tool *t,struct desk_action a) {
         unsigned bit=a.id==3?DESK_CLOCK_24H:DESK_CLOCK_DATE;
         value.clock_flags=(value.clock_flags&~bit)|(t->checks[a.id-1].checked?bit:0);
         request(t,&value,a.id==3?DESK_PREF_FORMAT:DESK_PREF_DATE);
-    } else if(activated && a.id>=5 && a.id<=7) { value.wallpaper=a.id-5;request(t,&value,DESK_PREF_WALLPAPER); }
+    } else if(activated && a.id>=SETTINGS_WALLPAPER_FIRST && a.id<SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_COUNT) {
+        value.wallpaper=a.id-SETTINGS_WALLPAPER_FIRST;
+        if(value.wallpaper!=t->preferences.wallpaper) request(t,&value,DESK_PREF_WALLPAPER);
+    }
     else if((activated && a.id==8) || (a.id==TOOL_NAME && (a.flags&DESK_EDIT_SUBMIT))) {
         const char *text=t->name_text.data;
         if(t->name_text.length!=6 || (text[0]!='+' && text[0]!='-') || text[3]!=':' ||
@@ -433,7 +569,7 @@ void tool_settings_receive(struct tool *t,const struct desk_packet *packet) {
     int offset_changed=value.utc_offset_minutes!=t->preferences.utc_offset_minutes;
     t->preferences=value;t->body_size=value.text_size;t->preferences_status=packet->value;
     if(offset_changed) offset_text(t);
-    static const char *status[]={"Loading saved preferences…","Preferences ready · changes are saved automatically.",
+    static const char *status[]={"Loading saved preferences…","Changes save automatically.",
         "Applied · saving preferences…","Applied for this session · preferences could not be saved.",
         "Applied for this session · the settings file changed elsewhere."};
     tool_status(t,status[packet->value]);
@@ -443,7 +579,6 @@ void tool_settings_receive(struct tool *t,const struct desk_packet *packet) {
     else {
         t->checks[0].checked=value.text_size==16;t->checks[1].checked=value.text_size==20;
         t->checks[2].checked=(value.clock_flags&DESK_CLOCK_24H)!=0;t->checks[3].checked=(value.clock_flags&DESK_CLOCK_DATE)!=0;
-        for(int i=0;i<3;i++) t->checks[4+i].checked=value.wallpaper==(unsigned)i;
         t->checks[7].checked=value.pointer_acceleration;t->checks[8].checked=value.disable_while_typing;
         t->checks[9].checked=value.tap_to_click;t->checks[10].checked=value.two_finger_tap;
         desk_slider_set(&t->pointer_speed,value.pointer_speed);
@@ -458,7 +593,8 @@ int tool_settings_pointer(struct tool *t,struct desk_widget_event e) {
     if(e.type==DESK_WIDGET_CANCEL) {
         t->settings_capture=0;desk_scrollbar_event(&t->settings_scroll,e);return 0;
     }
-    if(e.pressed && e.down && desk_widget_contains(t->settings_scroll.track,e.x,e.y)) {
+    if(e.pressed && e.down && desk_scrollbar_limit(&t->settings_scroll)>0 &&
+       desk_widget_contains(t->settings_scroll.track,e.x,e.y)) {
         t->settings_capture=1;desk_ui_pointer(&t->ui,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL},0);
     }
     if(!t->settings_capture) return 0;
