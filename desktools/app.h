@@ -31,7 +31,9 @@ enum { SETTINGS_TABS=420, SETTINGS_WALLPAPER_FIRST };
 enum { SETTINGS_WALLPAPER_BUILTINS=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT,
        SETTINGS_WALLPAPER_COUNT=SETTINGS_WALLPAPER_BUILTINS+DESK_WALLPAPER_CUSTOM_COUNT,
        SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT,
-       SETTINGS_WALLPAPER_REMOVE_FIRST };
+       SETTINGS_WALLPAPER_REMOVE_FIRST,
+       SETTINGS_WALLPAPER_LAYOUT=SETTINGS_WALLPAPER_REMOVE_FIRST+DESK_WALLPAPER_CUSTOM_COUNT,
+       SETTINGS_WALLPAPER_LAYOUT_FIRST };
 enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
@@ -113,7 +115,9 @@ struct tool {
     int display_pending,display_ready,display_selection_dirty,display_operation;
     struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
-    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_remove[DESK_WALLPAPER_CUSTOM_COUNT];
+    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_layout_picker;
+    struct desk_button wallpaper_remove[DESK_WALLPAPER_CUSTOM_COUNT];
+    char wallpaper_layout_label[32];
     struct desk_image_job wallpaper_job;
     struct wallpaper_thumbnail {
         uint32_t *pixels;
