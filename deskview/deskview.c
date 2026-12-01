@@ -1,3 +1,4 @@
+#include <srvros/app_bundle.h>
 #include <srvros/desk_theme_preferences.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_app.h>
@@ -304,7 +305,7 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<6;i++) { desk_button_centered(&app.buttons[i],1);desk_ui_add(&app.ui,i+1,DESK_CONTROL_BUTTON,&app.buttons[i],labels[i]); }
     desk_ui_add(&app.ui,VIEW_IMAGE,DESK_CONTROL_IMAGE,&app.view,NULL);status("Open an image with Ctrl-O, or choose one in Files.");
     desk_connection_init(&app.connection);desk_runtime_init(&app.runtime,&app.connection);
-    app.initial_path=argc>2?argv[2]:"";
+    const char *path=srv_bundle_launch_argument(argc,argv,"preview");app.initial_path=path?path:"";
     if(desk_window_open(&app.connection,&app.window,"Preview",760,520)) return 1;
     desk_log("deskview: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {

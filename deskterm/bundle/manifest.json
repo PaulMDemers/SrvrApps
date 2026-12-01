@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.terminal",
+  "name": "Terminal",
+  "version": "1.0.0",
+  "entry": "bin/terminal",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

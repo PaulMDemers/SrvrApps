@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.profiles",
+  "name": "Profiles",
+  "version": "1.0.0",
+  "entry": "bin/profiles",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}
