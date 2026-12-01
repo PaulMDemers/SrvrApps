@@ -14,6 +14,7 @@
 #include <srvros/desk_preferences.h>
 #include <srvros/sys.h>
 #include <srvros/audio_abi.h>
+#include "calculator.h"
 enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO };
 #define TOOL_OPEN_WITH_CHOICE_BASE 1100u
 enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT };
@@ -21,10 +22,41 @@ enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTN
 enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
-enum { CALC_EVALUATE=70,CALC_CLEAR,CALC_USE,CALC_COPY,CALC_HISTORY,CALC_KEY_FIRST=300 };
+enum {
+    CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
+    CALC_KEY_FIRST=300, CALC_AUX_FIRST=350,
+    CALC_TABS=600, CALC_PANEL_BUTTON, CALC_CHOICE, CALC_CLEAR_HISTORY,
+    CALC_FOR_BASIC, CALC_FOR_SCIENTIFIC, CALC_FOR_PROGRAMMER, CALC_FOR_CONVERT,
+    CALC_TOOLS, CALC_PERCENT, CALC_SQUARE, CALC_SQRT, CALC_RECIPROCAL,
+    CALC_MEM_CLEAR, CALC_MEM_RECALL, CALC_MEM_STORE, CALC_MEM_ADD, CALC_MEM_SUBTRACT,
+    CALC_ANGLE, CALC_FUNCTIONS, CALC_BASE, CALC_WIDTH, CALC_SIGN, CALC_OPERATORS, CALC_BITS,
+    CALC_PREVIOUS_BYTE, CALC_NEXT_BYTE, CALC_CATEGORY, CALC_FROM, CALC_TO, CALC_SWAP,
+    CALC_HEX_FIRST=650, CALC_BIT_FIRST=670
+};
 enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
+#define CALC_RESULT_BYTES 72
+#define CALC_AUX_LIMIT 11
+#define CALC_CHOICE_LIMIT 24
+struct calc_settings {
+    enum calc_mode mode;
+    int degrees;
+    struct calc_program_options program;
+    struct calc_conversion conversion;
+};
+struct calc_value { double real; uint64_t integer; int valid; };
+struct calc_entry {
+    uint64_t id;
+    struct calc_settings settings;
+    struct calc_value value;
+    char expression[CALC_EXPRESSION_BYTES], result[CALC_RESULT_BYTES];
+};
+struct calc_draft {
+    struct calc_value value;
+    char expression[CALC_EXPRESSION_BYTES];
+    int just_evaluated;
+};
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
 #define TOOL_HISTORY 24
 struct tool_location { char path[DESK_FILE_PATH];uint64_t selected;int scroll; };
@@ -81,10 +113,22 @@ struct tool {
     char path_store[2][DESK_FILE_PATH],body_store[2][DESK_FILE_BYTES+1],name_store[2][128];
     struct desk_table table,calc_history;
     struct desk_table_row calc_rows[CALC_HISTORY_LIMIT];
-    char calc_expressions[CALC_HISTORY_LIMIT][CALC_EXPRESSION_BYTES],calc_results[CALC_HISTORY_LIMIT][64],calc_result[64];
-    uint64_t calc_ids[CALC_HISTORY_LIMIT],calc_next_id;
-    int calc_count,calc_valid,calc_just_evaluated;
+    struct calc_entry calc_entries[CALC_HISTORY_LIMIT];
+    struct calc_draft calc_drafts[3];
+    struct calc_settings calc_settings;
+    struct calc_value calc_value;
+    char calc_result[CALC_RESULT_BYTES];
+    uint64_t calc_next_id;
+    double calc_memory;
+    int calc_count,calc_just_evaluated,calc_memory_valid;
+    unsigned calc_panel,calc_byte;
     struct desk_rect calc_keys;
+    struct desk_tabs calc_tabs;
+    struct desk_button calc_panel_button,calc_aux[CALC_AUX_LIMIT];
+    char calc_panel_label[16],calc_aux_labels[CALC_AUX_LIMIT][24];
+    unsigned calc_aux_actions[CALC_AUX_LIMIT];
+    struct desk_list calc_choices;
+    struct desk_list_item calc_items[CALC_CHOICE_LIMIT];
 
     struct srv_process_info processes[DESK_TABLE_MAX_ROWS];
     struct desk_table_row table_rows[DESK_TABLE_MAX_ROWS];

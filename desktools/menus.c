@@ -141,8 +141,16 @@ void tool_menu_refresh(struct tool *t) {
     } else if(t->role==DESK_APP_CALCULATOR) {
         append(items,&count,0,"Calculate",NULL,DESK_MENU_HEADING);
         append(items,&count,CALC_EVALUATE,"Evaluate","Enter",blocked);append(items,&count,CALC_CLEAR,"Clear",NULL,blocked);
-        append(items,&count,CALC_USE,"Use result",NULL,blocked|(!t->calc_valid?DESK_MENU_DISABLED:0));
-        append(items,&count,CALC_COPY,"Copy result",NULL,blocked|(!t->calc_valid || t->clip.mode?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_USE,"Use result",NULL,blocked|(!t->calc_value.valid?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_COPY,"Copy result",NULL,blocked|(!t->calc_value.valid || t->clip.mode?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_PANEL_BUTTON,t->calc_panel?"Back to calculation":"Show history","Ctrl-H",blocked);
+        append(items,&count,CALC_CLEAR_HISTORY,"Clear history",NULL,blocked|(!t->calc_count?DESK_MENU_DISABLED:0));
+        const char *modes[]={"Basic","Scientific","Programmer","Convert"};
+        const char *shortcuts[]={"Ctrl-1","Ctrl-2","Ctrl-3","Ctrl-4"};
+        append(items,&count,0,"Mode",NULL,DESK_MENU_HEADING);
+        for(unsigned i=0;i<CALC_MODE_COUNT;i++)
+            append(items,&count,CALC_FOR_BASIC+i,modes[i],shortcuts[i],blocked|
+                (i==(unsigned)t->calc_settings.mode?DESK_MENU_CHECKED:0));
     } else if(t->role==DESK_APP_SYSTEM) {
         append(items,&count,0,"View",NULL,DESK_MENU_HEADING);
         append(items,&count,SYSTEM_PAUSE,t->system_paused?"Resume updates":"Pause updates",NULL,blocked);
