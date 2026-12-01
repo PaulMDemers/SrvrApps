@@ -351,7 +351,10 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         if(t->table.body.selected<0) { tool_status(t,"Select a file or folder first.");return; }
         struct desk_file_entry *entry=&t->entries[t->table.body.selected];char path[DESK_FILE_PATH];
         if(child_path(t,entry->name,path)) { tool_status(t,"This path is too long to open.");return; }
-        if(entry->directory && a.id!=TOOL_SHOW_CONTENTS && srv_bundle_named(entry->name)) {
+        const char *suffix=strrchr(entry->name,'.');
+        if(!entry->directory && a.id!=TOOL_SHOW_CONTENTS && suffix && !strcasecmp(suffix,".srvpkg")) {
+            tool_launch(t,DESK_APP_PACKAGES,path);
+        } else if(entry->directory && a.id!=TOOL_SHOW_CONTENTS && srv_bundle_named(entry->name)) {
             if(desk_app_launch_bundle(&t->window,path)) tool_status(t,"The application could not be opened.");
         } else if(entry->directory) list_directory(t,path);
         else if(a.id!=TOOL_SHOW_CONTENTS && !profile_document_request(t,path,0))
