@@ -237,9 +237,8 @@ static const struct desk_document_block wifi_trial[]={
  N(11,"No Wi-Fi credentials are loaded in this trial. Network association, security negotiation and Internet access are not tested here.")};
 static const struct desk_document_block wifi_managed_trial[]={
  H(1,"Connect"),P(2,"Open System > Wi-Fi. Select Demers5 under Edimax USB Wi-Fi and choose Connect. Wait for Connected. Leave the workspace drive, hub, and all three Wi-Fi adapters attached throughout this trial."),
- H(3,"Compare the two DNS paths"),P(4,"Once Connected, open Terminal and run: host example.com > /work/srvros-work/edimax-resolver-kernel.txt"),
- P(5,"Wait for the prompt to return. Then run: httpget example.com / > /work/srvros-work/edimax-resolver-http.txt"),
- P(6,"Wait for the prompt to return again, even if the command fails. The first file records the kernel lookup. The second records the desktop resolver error or the HTTP response. Open both files in Text if you want to inspect them."),
+ H(3,"Run the fixed-hostname HTTP test"),P(4,"Once Connected, open Terminal and run: httpget --resolver-trial > /work/srvros-work/edimax-resolver-fixed.txt"),
+ P(5,"Wait for the prompt to return, even if the command fails. The command uses example.com automatically. The saved file records socket DNS sends, any kernel fallback, and the HTTP response or error."),
  H(7,"Disconnect and return"),P(8,"Close Terminal. In System, choose Disconnect and wait for Disconnected. Choose SrvrOS > Exit desktop to save the logs and return to Ubuntu. If Connect fails, still choose Exit desktop. No passwords or photos are needed.")};
 static const struct desk_document_block wifi_reconnect_trial[]={
  H(1,"First connection"),P(2,"In System, open Wi-Fi, select Demers5, and choose Connect. Wait for Connected. Use Ping and DNS Lookup in Network Utility. In Terminal, run httpget example.com / and check for an HTTP response."),
