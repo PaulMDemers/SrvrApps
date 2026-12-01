@@ -196,6 +196,7 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
     else if(p.type==DESK_DISPLAY_STATE && t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_display(t,&p);
     else if(p.type==DESK_AUDIO && t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_audio(t,&p);
     else if(p.type==DESK_BRIGHTNESS && t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_brightness(t,&p);
+    else if(p.type==DESK_WALLPAPER_RESULT && t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_wallpaper_result(t,&p);
     else if(p.type==DESK_PREFERENCES) {
         if(t->role==DESK_APP_SETTINGS) tool_settings_receive(t,&p);
         else {
