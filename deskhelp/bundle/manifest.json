@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.help",
+  "name": "Help",
+  "version": "1.0.0",
+  "entry": "bin/help",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

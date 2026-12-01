@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.files",
+  "name": "Files",
+  "version": "1.0.0",
+  "entry": "bin/files",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

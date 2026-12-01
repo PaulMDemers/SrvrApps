@@ -1,3 +1,4 @@
+#include <srvros/app_bundle.h>
 #include "app.h"
 #include "runtime.h"
 #include "calculator.h"
@@ -295,6 +296,18 @@ int tool_multi_capture(void);
 int tool_growth_capture(void);
 int tool_chooser_capture(void);
 int main(int argc,char **argv) {
+    /* The bundle filenames select roles within the shared executable. */
+    const char *entry=argc>0?srv_bundle_entry_name(argv[0]):"";
+    unsigned bundled_role=desk_application_for_role("/fat/bin/desktools",entry);
+    char *bundle_argv[4];
+    if(bundled_role) {
+        bundle_argv[0]=argv[0];
+        bundle_argv[1]=(char *)desk_application_info(bundled_role)->role;
+        bundle_argv[2]=argc>1?argv[1]:NULL;
+        bundle_argv[3]=NULL;
+        argc=bundle_argv[2]?3:2;
+        argv=bundle_argv;
+    }
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--chooser-capture"))return tool_chooser_capture();
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--file-pool-wait-capture"))return tool_wait_capture();
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--file-pool-capture"))return tool_file_pool_capture();

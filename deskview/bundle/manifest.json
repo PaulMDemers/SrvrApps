@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "srvros.preview",
+  "name": "Preview",
+  "version": "1.0.0",
+  "entry": "bin/preview",
+  "platform": "x86_64-srvros",
+  "sdk": 1,
+  "documents": [
+    "png",
+    "jpg",
+    "jpeg",
+    "bmp"
+  ]
+}
