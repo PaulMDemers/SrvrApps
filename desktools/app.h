@@ -12,6 +12,7 @@
 #include <srvros/desk_clipboard.h>
 #include <srvros/desk_file_job.h>
 #include <srvros/desk_preferences.h>
+#include <srvros/desktop_wallpaper.h>
 #include <srvros/sys.h>
 #include <srvros/audio_abi.h>
 #include <srvros/app_bundle.h>
@@ -23,6 +24,8 @@ enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTN
 enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
+enum { SETTINGS_TABS=420, SETTINGS_WALLPAPER_FIRST };
+enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
     CALC_KEY_FIRST=300, CALC_AUX_FIRST=350,
@@ -101,7 +104,11 @@ struct tool {
     uint32_t display_width,display_height,display_scale;
     uint64_t display_serial,display_at,display_token;
     int display_pending,display_ready,display_selection_dirty,display_operation;
+    struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
+    struct desk_button wallpapers[DESK_WALLPAPER_COUNT];
+    enum settings_page settings_page;
+    int settings_offsets[SETTINGS_PAGE_COUNT];
     struct desk_preferences preferences;
     unsigned preferences_status,appearance_pending;
     uint64_t appearance_at;
