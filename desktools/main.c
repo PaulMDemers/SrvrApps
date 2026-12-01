@@ -347,7 +347,10 @@ int main(int argc,char **argv) {
     else if(t->role==DESK_APP_FILES) tool_files_init(t,argc>2?argv[2]:"");
     else if(t->role==DESK_APP_CALCULATOR) tool_calculator_init(t);
     else if(t->settings_wifi) tool_wifi_init(t);
-    else if(t->role==DESK_APP_SETTINGS) tool_settings_init(t);
+    else if(t->role==DESK_APP_SETTINGS) {
+        tool_settings_init(t);
+        if(argc>2 && argv[2][0]=='/') tool_settings_import_wallpaper(t,argv[2]);
+    }
     else if(t->role==DESK_APP_SYSTEM) {
         tool_system_init(t);
         if(argc==3 && (!strcmp(argv[2],"--battery-controls") || !strcmp(argv[2],"--sensors"))) {
@@ -405,6 +408,7 @@ int main(int argc,char **argv) {
         if(file_capture) { if(!tool_file_capture_report() || tool_file_capture_cycles()!=5 || tool_file_capture_busy()) t->window.failed=1; }
     }
     tool_timing_event(t->role,t->window.window,"loop-exit");
+    if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_close(t);
     timing=tool_timing_begin(t->role,t->window.window,"history-free");
     tool_text_history_release(t);
     tool_timing_end(t->role,t->window.window,"history-free",timing);

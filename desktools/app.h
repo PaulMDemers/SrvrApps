@@ -12,19 +12,24 @@
 #include <srvros/desk_clipboard.h>
 #include <srvros/desk_file_job.h>
 #include <srvros/desk_preferences.h>
+#include <srvros/desktop_apps.h>
 #include <srvros/desktop_wallpaper.h>
+#include <srvros/desk_image_job.h>
 #include <srvros/sys.h>
 #include <srvros/audio_abi.h>
 #include <srvros/app_bundle.h>
 #include "calculator.h"
 enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO,TOOL_SHOW_CONTENTS };
 #define TOOL_OPEN_WITH_CHOICE_BASE 1100u
+#define TOOL_SET_WALLPAPER 1130u
 enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT };
 enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTNESS,SETTINGS_DISABLE_WHILE_TYPING,SETTINGS_TAP_CLICK,SETTINGS_TWO_FINGER_TAP,SETTINGS_AUDIO_VOLUME,SETTINGS_AUDIO_SPEAKERS,SETTINGS_AUDIO_HEADPHONES,SETTINGS_AUDIO_TEST,SETTINGS_AUDIO_STOP };
 enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
 enum { SETTINGS_TABS=420, SETTINGS_WALLPAPER_FIRST };
+enum { SETTINGS_WALLPAPER_COUNT=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT+DESK_WALLPAPER_CUSTOM_COUNT,
+       SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT };
 enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
@@ -106,7 +111,11 @@ struct tool {
     int display_pending,display_ready,display_selection_dirty,display_operation;
     struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
-    struct desk_button wallpapers[DESK_WALLPAPER_COUNT];
+    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add;
+    struct desk_image_job wallpaper_job;
+    struct wallpaper_thumbnail { uint32_t *pixels;unsigned width,height; } wallpaper_images[SETTINGS_WALLPAPER_COUNT];
+    unsigned wallpaper_scan;
+    char wallpaper_import_path[DESK_IMAGE_PATH];
     enum settings_page settings_page;
     int settings_offsets[SETTINGS_PAGE_COUNT];
     struct desk_preferences preferences;
@@ -215,6 +224,8 @@ void tool_settings_action(struct tool *tool,struct desk_action action);
 void tool_settings_receive(struct tool *tool,const struct desk_packet *packet);
 int tool_settings_pointer(struct tool *tool,struct desk_widget_event event);
 void tool_settings_scroll(struct tool *tool,int delta);
+void tool_settings_import_wallpaper(struct tool *tool,const char *path);
+void tool_settings_close(struct tool *tool);
 void tool_clipboard_action(struct tool *tool,struct desk_action action);
 void tool_clipboard_result(struct tool *tool,int result);
 int tool_listing_decode(struct tool *tool);
@@ -239,6 +250,11 @@ static inline int tool_files_open_with_enabled(const struct tool *t) {
     int i=t->table.body.selected;
     return !t->job.busy && !t->modal && !t->prompt_mode && !t->picker_mode && !t->info_mode &&
         i>=0 && i<t->file_count && !t->entries[i].directory;
+}
+static inline int tool_files_wallpaper_enabled(const struct tool *t) {
+    int index=t->table.body.selected;
+    return index>=0 && index<t->file_count && !t->entries[index].directory &&
+        desk_application_document_rank(DESK_APP_PREVIEW,t->entries[index].name);
 }
 void tool_status(struct tool *tool,const char *message);
 int tool_modified(const struct tool *tool);

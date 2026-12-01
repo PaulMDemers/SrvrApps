@@ -15,8 +15,11 @@ static void open_failed(struct tool *t,const char *message) {
 }
 void tool_picker_open(struct tool *t,int mode) {
     if(t->job.busy || t->modal || t->picker_mode) return;
-    if(!t->worker_ready) { open_failed(t,mode==DESK_PICKER_FOLDER?"The file worker is unavailable. Close and reopen Files to retry.":"The file worker is unavailable. Your document was kept.");return; }
-    if(mode!=DESK_PICKER_FOLDER) tool_text_search_close(t);
+    if(t->role==DESK_APP_SETTINGS && !t->worker_ready)
+        t->worker_ready=desk_file_job_init(&t->job)==0;
+    if(!t->worker_ready) { open_failed(t,t->role==DESK_APP_SETTINGS?"The image picker is unavailable. Reopen Settings to retry.":
+        mode==DESK_PICKER_FOLDER?"The file worker is unavailable. Close and reopen Files to retry.":"The file worker is unavailable. Your document was kept.");return; }
+    if(t->role==DESK_APP_TEXT) tool_text_search_close(t);
     char folder[DESK_FILE_PATH],name[DESK_PICKER_NAME];
     const char *candidate=t->path_text.data;
     if(mode==DESK_PICKER_FOLDER) {
@@ -45,6 +48,7 @@ void tool_picker_cancel(struct tool *t) {
     t->pending=0;t->closing=0;tool_picker_dismiss(t);
     desk_app_cancel_close(&t->window);desk_ui_focus(&t->ui,t->role==DESK_APP_FILES?TOOL_LIST:TOOL_BODY);
     if(t->role==DESK_APP_FILES) { t->transfer_action=0;t->transfer_folder[0]=0;tool_status(t,"File action canceled."); }
+    else if(t->role==DESK_APP_SETTINGS) tool_status(t,"Wallpaper selection canceled.");
     else tool_status(t,"File selection canceled. Your document was kept.");
 }
 void tool_picker_result(struct tool *t,struct desk_picker_result a) {
@@ -69,7 +73,8 @@ void tool_picker_result(struct tool *t,struct desk_picker_result a) {
     if(outcome==DESK_CHOOSER_ACCEPTED) {
         t->picker_mode=0;desk_ui_window_focus(&t->ui,t->window.focused);
         if(selected.mode==DESK_PICKER_FOLDER) tool_layout(t);
-        if(selected.mode==DESK_PICKER_FOLDER) tool_files_transfer_accept(t,selected.path);
+        if(t->role==DESK_APP_SETTINGS) { tool_settings_import_wallpaper(t,selected.path);tool_layout(t); }
+        else if(selected.mode==DESK_PICKER_FOLDER) tool_files_transfer_accept(t,selected.path);
         else if(selected.mode==DESK_PICKER_SAVE) tool_text_save_path(t,selected.path);else tool_text_open_path(t,selected.path);
     }
 }

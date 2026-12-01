@@ -332,6 +332,14 @@ void tool_files_action(struct tool *t,struct desk_action a) {
     if(a.id==TOOL_SD_EJECT) { (void)srv_sdxc_control(SRV_SDXC_EJECT);return; }
     if(a.id==TOOL_FIND) { tool_launch(t,DESK_APP_FIND,t->saved_path);return; }
     if(a.id==TOOL_OPEN_WITH) {open_with(t);return;}
+    if(a.id==TOOL_SET_WALLPAPER) {
+        char path[DESK_FILE_PATH];
+        if(tool_files_wallpaper_enabled(t)) {
+            if(child_path(t,t->entries[t->table.body.selected].name,path)) tool_status(t,"The wallpaper path is too long.");
+            else tool_launch(t,DESK_APP_SETTINGS,path);
+        }
+        return;
+    }
     if(a.id==TOOL_INFO) { tool_files_info_open(t);return; }
     if(a.id==TOOL_COPY_PATH) { tool_files_copy_path(t);return; }
     if(a.id==TOOL_BACK || a.id==TOOL_FORWARD) {
