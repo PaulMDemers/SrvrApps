@@ -241,8 +241,9 @@ static const struct desk_document_block wifi_trial[]={
  N(11,"No Wi-Fi credentials are loaded in this trial. Network association, security negotiation and Internet access are not tested here.")};
 static const struct desk_document_block wifi_managed_trial[]={
  H(1,"Connect"),P(2,"Open System > Wi-Fi. Select Demers5 under Edimax USB Wi-Fi and choose Connect. Wait for Connected. Leave the workspace drive, hub, and all three Wi-Fi adapters attached throughout this trial."),
- H(3,"Use the network and USB workspace"),P(4,"If Wi-Fi is on a hub, SrvrOS automatically checks DHCP, sends a gateway ping, and looks up example.com. While connected, save a new Text file on the USB workspace, then close and reopen it. Open Terminal and run httpget example.com / > /work/srvros-work/edimax-regression-http.txt. Wait for the command to finish. Open the saved file in Text and check for HTTP 200 and a response body."),
- H(5,"Disconnect and return"),P(6,"Close Network Utility and any apps using the network. In System, choose Disconnect and wait for Disconnected. Then choose Exit desktop to save results and return to Ubuntu. If Connect fails, still exit through the desktop so the logs can be saved. Take as much time as needed.")};
+ H(3,"Run the fixed-hostname HTTP test"),P(4,"Once Connected, open Terminal and run: httpget --resolver-trial > /work/srvros-work/edimax-resolver-fixed.txt"),
+ P(5,"Wait for the prompt to return, even if the command fails. The command uses example.com automatically. The saved file records socket DNS sends, any kernel fallback, and the HTTP response or error."),
+ H(7,"Disconnect and return"),P(8,"Close Terminal. In System, choose Disconnect and wait for Disconnected. Choose SrvrOS > Exit desktop to save the logs and return to Ubuntu. If Connect fails, still choose Exit desktop. No passwords or photos are needed.")};
 static const struct desk_document_block wifi_reconnect_trial[]={
  H(1,"First connection"),P(2,"In System, open Wi-Fi, select Demers5, and choose Connect. Wait for Connected. Use Ping and DNS Lookup in Network Utility. In Terminal, run httpget example.com / and check for an HTTP response."),
  H(3,"Save and reopen a USB file"),P(4,"In Text, write a short note, save it as a new file on the USB workspace, then close and reopen the file. Verify the text. Leave the workspace drive and Wi-Fi adapter plugged in."),
