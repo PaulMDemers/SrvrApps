@@ -28,8 +28,10 @@ enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
 enum { SETTINGS_TABS=420, SETTINGS_WALLPAPER_FIRST };
-enum { SETTINGS_WALLPAPER_COUNT=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT+DESK_WALLPAPER_CUSTOM_COUNT,
-       SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT };
+enum { SETTINGS_WALLPAPER_BUILTINS=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT,
+       SETTINGS_WALLPAPER_COUNT=SETTINGS_WALLPAPER_BUILTINS+DESK_WALLPAPER_CUSTOM_COUNT,
+       SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT,
+       SETTINGS_WALLPAPER_REMOVE_FIRST };
 enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
@@ -111,10 +113,15 @@ struct tool {
     int display_pending,display_ready,display_selection_dirty,display_operation;
     struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
-    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add;
+    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_remove[DESK_WALLPAPER_CUSTOM_COUNT];
     struct desk_image_job wallpaper_job;
-    struct wallpaper_thumbnail { uint32_t *pixels;unsigned width,height; } wallpaper_images[SETTINGS_WALLPAPER_COUNT];
-    unsigned wallpaper_scan;
+    struct wallpaper_thumbnail {
+        uint32_t *pixels;
+        unsigned width,height;
+        struct desk_wallpaper_file file;
+    } wallpaper_images[SETTINGS_WALLPAPER_COUNT];
+    unsigned wallpaper_scan,wallpaper_thumbnail_card;
+    uint64_t wallpaper_remove_serial,wallpaper_remove_deadline;
     char wallpaper_import_path[DESK_IMAGE_PATH];
     enum settings_page settings_page;
     int settings_offsets[SETTINGS_PAGE_COUNT];
@@ -225,6 +232,7 @@ void tool_settings_receive(struct tool *tool,const struct desk_packet *packet);
 int tool_settings_pointer(struct tool *tool,struct desk_widget_event event);
 void tool_settings_scroll(struct tool *tool,int delta);
 void tool_settings_import_wallpaper(struct tool *tool,const char *path);
+void tool_settings_wallpaper_result(struct tool *tool,const struct desk_packet *packet);
 void tool_settings_close(struct tool *tool);
 void tool_clipboard_action(struct tool *tool,struct desk_action action);
 void tool_clipboard_result(struct tool *tool,int result);

@@ -17,14 +17,20 @@ static unsigned gallery_image_id(unsigned card) {
 }
 
 static int gallery_has(const struct tool *t,unsigned card) {
-    return card<DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT || t->wallpaper_images[card].pixels;
+    return card<SETTINGS_WALLPAPER_BUILTINS || t->wallpaper_images[card].pixels;
+}
+
+static int wallpaper_busy(const struct tool *t) {
+    return t->wallpaper_remove_deadline || t->wallpaper_import_path[0] ||
+        (t->wallpaper_job.busy && t->wallpaper_job.request.operation==DESK_IMAGE_IMPORT_WALLPAPER);
 }
 
 static void store_thumbnail(struct tool *t,unsigned card,uint32_t *pixels) {
     struct wallpaper_thumbnail *thumb=&t->wallpaper_images[card];
     int added=!gallery_has(t,card);
     desk_image_pixels_release(thumb->pixels,thumb->width,thumb->height);
-    *thumb=(struct wallpaper_thumbnail){pixels,t->wallpaper_job.response.width,t->wallpaper_job.response.height};
+    const struct desk_image_response *r=&t->wallpaper_job.response;
+    *thumb=(struct wallpaper_thumbnail){pixels,r->width,r->height,r->file};
     if(added && t->settings_page==SETTINGS_WALLPAPER) tool_layout(t);
     t->window.dirty=1;
 }
@@ -34,24 +40,63 @@ void tool_settings_import_wallpaper(struct tool *t,const char *path) {
         tool_status(t,"The wallpaper path is too long or unavailable.");
         return;
     }
-    if(t->wallpaper_import_path[0] ||
-       (t->wallpaper_job.busy && t->wallpaper_job.request.operation==DESK_IMAGE_IMPORT_WALLPAPER)) return;
+    if(wallpaper_busy(t)) return;
     strcpy(t->wallpaper_import_path,path);
     select_page(t,SETTINGS_WALLPAPER);
     tool_layout(t);
     tool_status(t,"Importing wallpaper…");
 }
 
+static void remove_wallpaper(struct tool *t,unsigned slot) {
+    unsigned card=SETTINGS_WALLPAPER_BUILTINS+slot;
+    const struct wallpaper_thumbnail *thumb=&t->wallpaper_images[card];
+    if(wallpaper_busy(t) || !thumb->pixels || !thumb->file.inode) return;
+    struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);
+    p.window=t->window.window;p.serial=++t->wallpaper_remove_serial;p.value=gallery_image_id(card);
+    memcpy(p.text,&thumb->file,sizeof(thumb->file));
+    if(desk_send(t->window.server,&p)) { tool_status(t,"The wallpaper could not be removed. Try again.");return; }
+    t->wallpaper_remove_deadline=(uint64_t)srv_ticks()+7500;
+    tool_status(t,"Removing wallpaper…");
+    tool_layout(t);
+}
+
+void tool_settings_wallpaper_result(struct tool *t,const struct desk_packet *p) {
+    unsigned invalidated=p->width & ((1u<<DESK_WALLPAPER_CUSTOM_COUNT)-1);
+    for(unsigned slot=0;slot<DESK_WALLPAPER_CUSTOM_COUNT;slot++) if(invalidated&(1u<<slot)) {
+        unsigned card=SETTINGS_WALLPAPER_BUILTINS+slot;
+        struct wallpaper_thumbnail *thumb=&t->wallpaper_images[card];
+        desk_image_pixels_release(thumb->pixels,thumb->width,thumb->height);
+        *thumb=(struct wallpaper_thumbnail){0};
+        if(t->wallpaper_job.busy && t->wallpaper_job.request.operation==DESK_IMAGE_THUMBNAIL &&
+           t->wallpaper_thumbnail_card==card) desk_image_job_cancel(&t->wallpaper_job);
+        if(t->wallpaper_scan>card) t->wallpaper_scan=card;
+    }
+    int replied=t->wallpaper_remove_deadline && p->serial==t->wallpaper_remove_serial;
+    if(replied) {
+        t->wallpaper_remove_deadline=0;
+        static const char *status[]={"Wallpaper removed.","The desktop is busy. Try removing the wallpaper again.",
+            "The gallery changed. Choose a wallpaper to remove again.","The wallpaper selection could not be saved. The image was kept.",
+            "The wallpaper could not be removed. Try again."};
+        tool_status(t,status[p->value<=DESK_WALLPAPER_REMOVE_FAILED?p->value:DESK_WALLPAPER_REMOVE_FAILED]);
+    }
+    if((invalidated || replied) && t->settings_page==SETTINGS_WALLPAPER) tool_layout(t);
+}
+
 static void wallpaper_tick(struct tool *t,uint64_t now) {
     struct desk_image_job *job=&t->wallpaper_job;
     if(!t->window.server) return;
+    if(t->wallpaper_remove_deadline && now>=t->wallpaper_remove_deadline) {
+        t->wallpaper_remove_deadline=0;
+        tool_status(t,"Wallpaper removal could not be confirmed.");
+        tool_layout(t);
+    }
     int result=desk_image_job_poll(job,now);
     if(result) {
         uint32_t *pixels=desk_image_job_take(job);
         if(job->request.operation==DESK_IMAGE_IMPORT_WALLPAPER) {
             if(pixels) {
                 unsigned id=job->response.wallpaper;
-                unsigned card=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT+id-DESK_WALLPAPER_CUSTOM_FIRST;
+                unsigned card=SETTINGS_WALLPAPER_BUILTINS+id-DESK_WALLPAPER_CUSTOM_FIRST;
                 store_thumbnail(t,card,pixels);
                 struct desk_preferences value=t->preferences;
                 value.image_wallpaper=id;
@@ -64,7 +109,7 @@ static void wallpaper_tick(struct tool *t,uint64_t now) {
             else tool_status(t,"The wallpaper could not be imported.");
             if(!pixels && t->settings_page==SETTINGS_WALLPAPER) tool_layout(t);
         } else if(pixels) {
-            store_thumbnail(t,t->wallpaper_scan-1,pixels);
+            store_thumbnail(t,t->wallpaper_thumbnail_card,pixels);
         }
     }
     if(job->busy || job->retiring_pid) return;
@@ -80,8 +125,8 @@ static void wallpaper_tick(struct tool *t,uint64_t now) {
         unsigned card=t->wallpaper_scan++;
         char path[DESK_IMAGE_PATH];
         if(!t->wallpaper_images[card].pixels &&
-           !desk_wallpaper_image_path(path,sizeof(path),desk_home(),gallery_image_id(card)))
-            (void)desk_image_job_start_operation(job,path,now,DESK_IMAGE_THUMBNAIL);
+           !desk_wallpaper_image_path(path,sizeof(path),desk_home(),gallery_image_id(card)) &&
+           !desk_image_job_start_operation(job,path,now,DESK_IMAGE_THUMBNAIL)) t->wallpaper_thumbnail_card=card;
     }
 }
 
@@ -290,8 +335,13 @@ static void settings_controls(struct tool *t) {
     }
     case SETTINGS_WALLPAPER:
         desk_ui_add(&t->ui,SETTINGS_WALLPAPER_ADD,DESK_CONTROL_BUTTON,&t->wallpaper_add,"Add image…");
-        for(unsigned i=0;i<SETTINGS_WALLPAPER_COUNT;i++)
+        for(unsigned i=0;i<SETTINGS_WALLPAPER_COUNT;i++) {
             desk_ui_add(&t->ui,SETTINGS_WALLPAPER_FIRST+i,DESK_CONTROL_BUTTON,&t->wallpapers[i],NULL);
+            if(i>=SETTINGS_WALLPAPER_BUILTINS) {
+                unsigned slot=i-SETTINGS_WALLPAPER_BUILTINS;
+                desk_ui_add(&t->ui,SETTINGS_WALLPAPER_REMOVE_FIRST+slot,DESK_CONTROL_BUTTON,&t->wallpaper_remove[slot],"Remove");
+            }
+        }
         break;
     case SETTINGS_GENERAL: {
         static const char *labels[]={"Standard","Larger","24-hour clock","Show date"};
@@ -333,7 +383,7 @@ static void select_page(struct tool *t, enum settings_page page) {
     t->settings_offsets[t->settings_page]=t->settings_scroll.offset;
     t->settings_page=page;
     if(page==SETTINGS_WALLPAPER && !t->wallpaper_job.busy && t->wallpaper_scan==SETTINGS_WALLPAPER_COUNT)
-        t->wallpaper_scan=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT;
+        t->wallpaper_scan=SETTINGS_WALLPAPER_BUILTINS;
     desk_tabs_select(&t->settings_tabs,(unsigned)page+1);
     desk_ui_init(&t->ui);
     desk_ui_window_focus(&t->ui,active);
@@ -381,22 +431,32 @@ static void appearance_layout(struct tool *t,int top,struct appearance_metrics m
     desk_slider_set(&t->cursor_scale,t->preferences.cursor_scale);
 }
 
-enum { WALLPAPER_GAP=12, WALLPAPER_GRID_TOP=52 };
+enum { WALLPAPER_GAP=12, WALLPAPER_GRID_TOP=52, WALLPAPER_REMOVE_ROW=28 };
 static int wallpaper_columns(int width) { return width<380?2:3; }
 static int wallpaper_card_height(struct tool *t) { return viewport(t).h<160?76:104; }
 
 static void wallpaper_layout(struct tool *t,int top,int columns) {
     int width=(t->window.width-64-(columns-1)*WALLPAPER_GAP)/columns;
-    int importing=t->wallpaper_import_path[0] ||
-        (t->wallpaper_job.busy && t->wallpaper_job.request.operation==DESK_IMAGE_IMPORT_WALLPAPER);
-    desk_button_configure(&t->wallpaper_add,(struct desk_rect){24,top+8,140,32},visible(t,top+8,32) && !importing);
+    int busy=wallpaper_busy(t);
+    desk_button_configure(&t->wallpaper_add,(struct desk_rect){24,top+8,140,32},visible(t,top+8,32) && !busy);
     int slot=0,height=wallpaper_card_height(t);
     for(unsigned i=0;i<SETTINGS_WALLPAPER_COUNT;i++) {
-        if(!gallery_has(t,i)) { desk_button_configure(&t->wallpapers[i],(struct desk_rect){0},0);continue; }
+        struct desk_button *remove=i>=SETTINGS_WALLPAPER_BUILTINS? &t->wallpaper_remove[i-SETTINGS_WALLPAPER_BUILTINS]:NULL;
+        if(!gallery_has(t,i)) {
+            desk_button_configure(&t->wallpapers[i],(struct desk_rect){0},0);
+            if(remove) desk_button_configure(remove,(struct desk_rect){0},0);
+            continue;
+        }
+        int row=slot/columns,custom_rows=row-SETTINGS_WALLPAPER_BUILTINS/columns;
         struct desk_rect card={24+(slot%columns)*(width+WALLPAPER_GAP),
-            top+WALLPAPER_GRID_TOP+(slot/columns)*(height+WALLPAPER_GAP),width,height};
+            top+WALLPAPER_GRID_TOP+row*(height+WALLPAPER_GAP),width,height};
+        if(custom_rows>0) card.y+=custom_rows*WALLPAPER_REMOVE_ROW;
         slot++;
-        desk_button_configure(&t->wallpapers[i],card,visible(t,card.y,card.h) && !importing);
+        desk_button_configure(&t->wallpapers[i],card,visible(t,card.y,card.h) && !busy);
+        if(remove) {
+            struct desk_rect button={card.x,card.y+height+4,width,WALLPAPER_REMOVE_ROW-4};
+            desk_button_configure(remove,button,!busy && visible(t,button.y,button.h) && t->wallpaper_images[i].file.inode);
+        }
     }
 }
 
@@ -454,9 +514,10 @@ void tool_settings_layout(struct tool *t) {
     struct appearance_metrics appearance=appearance_metrics(t);
     int wallpapers=0;
     for(unsigned i=0;i<SETTINGS_WALLPAPER_COUNT;i++) wallpapers+=gallery_has(t,i);
+    int custom_rows=(wallpapers-SETTINGS_WALLPAPER_BUILTINS+columns-1)/columns;
     const int heights[]={
         [SETTINGS_APPEARANCE]=appearance.scale+76,
-        [SETTINGS_WALLPAPER]=WALLPAPER_GRID_TOP+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP),
+        [SETTINGS_WALLPAPER]=WALLPAPER_GRID_TOP+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP)+custom_rows*WALLPAPER_REMOVE_ROW,
         [SETTINGS_GENERAL]=366,
         [SETTINGS_DEVICES]=DEVICES_DISPLAY+218
     };
@@ -661,6 +722,8 @@ void tool_settings_action(struct tool *t,struct desk_action a) {
         unsigned bit=a.id==3?DESK_CLOCK_24H:DESK_CLOCK_DATE;
         value.clock_flags=(value.clock_flags&~bit)|(t->checks[a.id-1].checked?bit:0);
         request(t,&value,a.id==3?DESK_PREF_FORMAT:DESK_PREF_DATE);
+    } else if(activated && a.id>=SETTINGS_WALLPAPER_REMOVE_FIRST && a.id<SETTINGS_WALLPAPER_REMOVE_FIRST+DESK_WALLPAPER_CUSTOM_COUNT) {
+        remove_wallpaper(t,a.id-SETTINGS_WALLPAPER_REMOVE_FIRST);
     } else if(activated && a.id==SETTINGS_WALLPAPER_ADD) {
         tool_picker_open(t,DESK_PICKER_OPEN);
     } else if(activated && a.id>=SETTINGS_WALLPAPER_FIRST && a.id<SETTINGS_WALLPAPER_ADD) {
@@ -702,7 +765,7 @@ void tool_settings_receive(struct tool *t,const struct desk_packet *packet) {
     static const char *status[]={"Loading saved preferences…","Changes save automatically.",
         "Applied · saving preferences…","Applied for this session · preferences could not be saved.",
         "Applied for this session · the settings file changed elsewhere."};
-    tool_status(t,status[packet->value]);
+    if(!t->wallpaper_remove_deadline) tool_status(t,status[packet->value]);
     /* A save acknowledgement changes status, not geometry or interaction.
      * Relayout here would disarm a click held while the worker finishes. */
     if(size_changed) tool_layout(t);
