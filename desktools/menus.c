@@ -87,6 +87,9 @@ void tool_menu_refresh(struct tool *t) {
         } else append(items,&count,MENU_NEW_WINDOW,"New window",NULL,blocked);
         if(t->role==DESK_APP_FILES) {
             append(items,&count,TOOL_OPEN,"Open selected item","Enter",busy|(t->table.body.selected<0?DESK_MENU_DISABLED:0));
+            int index=t->table.body.selected;
+            if(index>=0 && index<t->file_count && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
+                append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,busy);
             struct desk_command open_commands[7];files_commands(t,open_commands);
             desk_command_menu(&open_commands[3],&items[count++]);
             desk_command_menu(&open_commands[4],&items[count++]);desk_command_menu(&open_commands[5],&items[count++]);
@@ -231,6 +234,8 @@ void tool_context_open(struct tool *t,int x,int y,int keyboard) {
         int index=t->table.body.selected,selected=index>=0 && index<t->file_count;
         unsigned disabled=selected?0:DESK_MENU_DISABLED;
         append(items,&count,TOOL_OPEN,"Open","Enter",disabled);
+        if(selected && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
+            append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,0);
         append(items,&count,TOOL_OPEN_WITH,"Open With…","Ctrl-Shift-O",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_COPY_TO,"Copy to…","Ctrl-Shift-C",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_MOVE_TO,"Move to…","Ctrl-Shift-M",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);

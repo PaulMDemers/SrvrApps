@@ -1,4 +1,6 @@
 #include <srvros/desk_theme_preferences.h>
+#include <srvros/app_bundle.h>
+#include <srvros/path_limits.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_app.h>
 #include <srvros/desk_ui.h>
@@ -14,6 +16,7 @@
 #include <srvros/sys.h>
 #include <sys/mman.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 enum { SK_NEW=1,SK_OPEN,SK_SAVE,SK_COLOR,SK_UNDO,SK_REDO,SK_FIT,SK_ACTUAL,SK_OUT,SK_IN,SK_CLOSE,SK_CLEAR,SK_STOP,
     SK_TOOLS=20,SK_SIZE,SK_CANVAS,SK_PEN=30,SK_LINE,SK_BOX,SK_PAN,SK_KEEP=50,SK_DISCARD,SK_SAVE_FIRST };
@@ -306,9 +309,24 @@ static void initialize(void) {
     desk_ui_add(&app.ui,SK_TOOLS,DESK_CONTROL_TABS,&app.tools,NULL);desk_ui_add(&app.ui,SK_SIZE,DESK_CONTROL_SLIDER,&app.size,NULL);desk_ui_add(&app.ui,SK_CANVAS,DESK_CONTROL_PAINT,&app.paint,NULL);
     desk_color_panel_init(&app.colors);desk_dialog_init(&app.dialog);desk_picker_init(&app.picker);desk_image_job_init(&app.image_job);desk_capture_job_init(&app.save_job);desk_clipboard_init(&app.clipboard,app.clipboard_data);
 }
+static int welcome_resource(void) {
+    char path[SRV_PATH_MAX], message[sizeof(app.status)];
+    if(!srv_bundle_resource_path(path,sizeof(path),"welcome.txt")) return 0;
+    FILE *file=fopen(path,"r");
+    if(!file) return 0;
+    int valid=fgets(message,sizeof(message),file)!=NULL;
+    if(fclose(file)) valid=0;
+    if(!valid) return 0;
+    message[strcspn(message,"\r\n")]=0;
+    if(!*message) return 0;
+    status(message);
+    desk_log("desksketch: loaded bundle welcome resource\n");
+    return 1;
+}
 int main(int argc,char **argv) {
     initialize();if(document(640,360,NULL)) return 1;
-    status("Pen, Line, Box or Pan · Ctrl-K chooses a color · Ctrl-S saves a BMP copy");
+    if(!welcome_resource()) status("Pen, Line, Box or Pan · Ctrl-K chooses a color · Ctrl-S saves a BMP copy");
+    int document_argument=getenv(SRV_BUNDLE_ROOT_ENV)?1:2;
     if(desk_app_open(&app.window,"Sketch",800,560)) { munmap(app.arena,app.arena_bytes);return 1; }
     desk_log("desksketch: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {
@@ -317,7 +335,10 @@ int main(int argc,char **argv) {
             struct desk_packet p;int result=desk_app_poll(&app.window,&p);if(result<=0) break;if(result==2) continue;
             if(p.type==DESK_CONFIGURE) {
                 layout();desk_ui_focus(&app.ui,SK_CANVAS);
-                if(!app.started) { app.started=1;if(argc>2 && argv[2][0]) load_image(argv[2]); }
+                if(!app.started) {
+                    app.started=1;
+                    if(argc>document_argument && argv[document_argument][0]) load_image(argv[document_argument]);
+                }
             } else if(p.type==DESK_FOCUS) focus_changed();
             else if(p.type==DESK_PREFERENCES) { struct desk_preferences preferences;memcpy(&preferences,p.text,sizeof(preferences));if(app.theme.body!=(preferences.text_size==20?&desk_font_20:&desk_font_16)) { app.theme.body=preferences.text_size==20?&desk_font_20:&desk_font_16;layout(); } }
             else if(p.type==DESK_MENU_ACTION) action((struct desk_action){p.value,DESK_WIDGET_ACTIVATED});

@@ -11,6 +11,7 @@
 #include <strings.h>
 #include <time.h>
 #include <srvros/desk_log.h>
+#include <srvros/profile_session.h>
 
 static const struct desk_table_column file_columns[]={
     {"Name",0,0,1},{"Kind",80,0,1},{"Size",108,1,1},{"Modified UTC",176,0,1}
@@ -42,7 +43,8 @@ static void file_rows(struct tool *t) {
         if(stamp>0 && stamp<=253402300799LL && gmtime_r(&stamp,&utc) && utc.tm_year>=70 && utc.tm_year<=8099)
             { if(!strftime(t->file_dates[i],24,"%Y-%m-%d %H:%M",&utc)) strcpy(t->file_dates[i],"—"); }
         else strcpy(t->file_dates[i],"—");
-        t->table_rows[i]=(struct desk_table_row){.id=ids[i],.cells={e->name,e->directory?"Folder":"File",t->details[i],t->file_dates[i]}};
+        const char *kind=e->directory?(srv_bundle_named(e->name)?"App":"Folder"):"File";
+        t->table_rows[i]=(struct desk_table_row){.id=ids[i],.cells={e->name,kind,t->details[i],t->file_dates[i]}};
     }
     desk_table_rows(&t->table,t->table_rows,t->file_count);t->window.dirty=1;
 }
@@ -273,10 +275,17 @@ void tool_files_transfer_accept(struct tool *t,const char *folder) {
         t->transfer_action=0;t->transfer_folder[0]=0;
     }
 }
+static int profile_document_request(struct tool *t,const char *path,int choose) {
+    struct srv_profile_session profile;
+    if(!srv_profile_session_from_env(&profile) || !*profile.id)return 0;
+    if(desk_app_open_document(&t->window,path,choose))tool_status(t,"The desktop could not accept this file. Try again.");
+    return 1;
+}
 static void open_with(struct tool *t) {
     if(!tool_files_open_with_enabled(t)) {tool_status(t,"Select a file first.");return;}
     char path[DESK_FILE_PATH];
     if(child_path(t,t->entries[t->table.body.selected].name,path)) {tool_status(t,"This path is too long to open.");return;}
+    if(profile_document_request(t,path,1))return;
     unsigned apps[DESK_DIALOG_CHOICES-1];
     unsigned count=desk_application_handlers(path,apps,DESK_DIALOG_CHOICES-1);
     if(!count || count>=DESK_DIALOG_CHOICES) {tool_status(t,"No application chooser is available for this file.");return;}
@@ -338,11 +347,15 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         char path[DESK_FILE_PATH];
         if(!desk_path_parent(path,sizeof(path),t->saved_path[0]?t->saved_path:"/")) list_directory(t,path);
     } else if(a.id==TOOL_REFRESH) list_directory(t,t->saved_path[0]?t->saved_path:t->path_text.data);
-    else if(a.id==TOOL_OPEN || a.id==TOOL_LIST) {
+    else if(a.id==TOOL_OPEN || a.id==TOOL_LIST || a.id==TOOL_SHOW_CONTENTS) {
         if(t->table.body.selected<0) { tool_status(t,"Select a file or folder first.");return; }
         struct desk_file_entry *entry=&t->entries[t->table.body.selected];char path[DESK_FILE_PATH];
         if(child_path(t,entry->name,path)) { tool_status(t,"This path is too long to open.");return; }
-        if(entry->directory) list_directory(t,path);else tool_launch(t,desk_application_for_path(path),path);
+        if(entry->directory && a.id!=TOOL_SHOW_CONTENTS && srv_bundle_named(entry->name)) {
+            if(desk_app_launch_bundle(&t->window,path)) tool_status(t,"The application could not be opened.");
+        } else if(entry->directory) list_directory(t,path);
+        else if(a.id!=TOOL_SHOW_CONTENTS && !profile_document_request(t,path,0))
+            tool_launch(t,desk_application_for_path(path),path);
     } else if(a.id==TOOL_MKDIR || a.id==TOOL_NAME) {
         char path[DESK_FILE_PATH];
         if(!basename_valid(t->name_text.data) || child_path(t,t->name_text.data,path) || desk_file_job_start(&t->job,DESK_FILE_MKDIR,path,NULL,0,0,0)) {
