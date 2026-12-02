@@ -73,7 +73,7 @@ void tool_picker_result(struct tool *t,struct desk_picker_result a) {
     if(outcome==DESK_CHOOSER_ACCEPTED) {
         t->picker_mode=0;desk_ui_window_focus(&t->ui,t->window.focused);
         if(selected.mode==DESK_PICKER_FOLDER) tool_layout(t);
-        if(t->role==DESK_APP_SETTINGS) { tool_settings_import_wallpaper(t,selected.path);tool_layout(t); }
+        if(t->role==DESK_APP_SETTINGS) { tool_settings_import_wallpaper(t,selected.path,t->wallpaper_editor!=DESK_WALLPAPER_SLIDESHOW);tool_layout(t); }
         else if(selected.mode==DESK_PICKER_FOLDER) tool_files_transfer_accept(t,selected.path);
         else if(selected.mode==DESK_PICKER_SAVE) tool_text_save_path(t,selected.path);else tool_text_open_path(t,selected.path);
     }

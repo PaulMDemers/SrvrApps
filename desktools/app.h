@@ -33,7 +33,12 @@ enum { SETTINGS_WALLPAPER_BUILTINS=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED
        SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT,
        SETTINGS_WALLPAPER_REMOVE_FIRST,
        SETTINGS_WALLPAPER_LAYOUT=SETTINGS_WALLPAPER_REMOVE_FIRST+DESK_WALLPAPER_CUSTOM_COUNT,
-       SETTINGS_WALLPAPER_LAYOUT_FIRST };
+       SETTINGS_WALLPAPER_LAYOUT_FIRST,
+       SETTINGS_WALLPAPER_MODE=SETTINGS_WALLPAPER_LAYOUT_FIRST+DESK_WALLPAPER_LAYOUT_COUNT,
+       SETTINGS_WALLPAPER_MODE_FIRST,
+       SETTINGS_SLIDESHOW_INTERVAL=SETTINGS_WALLPAPER_MODE_FIRST+DESK_WALLPAPER_MODE_COUNT,
+       SETTINGS_SLIDESHOW_INTERVAL_FIRST,
+       SETTINGS_SLIDESHOW_TOGGLE=SETTINGS_SLIDESHOW_INTERVAL_FIRST+DESK_WALLPAPER_INTERVAL_COUNT };
 enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
@@ -116,8 +121,12 @@ struct tool {
     struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
     struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_layout_picker;
+    struct desk_button wallpaper_mode_picker,slideshow_interval,slideshow_toggle;
     struct desk_button wallpaper_remove[DESK_WALLPAPER_CUSTOM_COUNT];
-    char wallpaper_layout_label[32];
+    char wallpaper_add_label[20],wallpaper_layout_label[32],wallpaper_mode_label[32];
+    char slideshow_interval_label[32],slideshow_toggle_label[24];
+    unsigned wallpaper_editor;
+    int wallpaper_import_apply;
     struct desk_image_job wallpaper_job;
     struct wallpaper_thumbnail {
         uint32_t *pixels;
@@ -235,7 +244,7 @@ void tool_settings_action(struct tool *tool,struct desk_action action);
 void tool_settings_receive(struct tool *tool,const struct desk_packet *packet);
 int tool_settings_pointer(struct tool *tool,struct desk_widget_event event);
 void tool_settings_scroll(struct tool *tool,int delta);
-void tool_settings_import_wallpaper(struct tool *tool,const char *path);
+void tool_settings_import_wallpaper(struct tool *tool,const char *path,int apply);
 void tool_settings_wallpaper_result(struct tool *tool,const struct desk_packet *packet);
 void tool_settings_close(struct tool *tool);
 void tool_clipboard_action(struct tool *tool,struct desk_action action);
