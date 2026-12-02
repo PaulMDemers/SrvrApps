@@ -350,7 +350,7 @@ int main(int argc,char **argv) {
     else if(t->settings_wifi) tool_wifi_init(t);
     else if(t->role==DESK_APP_SETTINGS) {
         tool_settings_init(t);
-        if(argc>2 && argv[2][0]=='/') tool_settings_import_wallpaper(t,argv[2]);
+        if(argc>2 && argv[2][0]=='/') tool_settings_import_wallpaper(t,argv[2],1);
     }
     else if(t->role==DESK_APP_SYSTEM) {
         tool_system_init(t);
