@@ -1,10 +1,12 @@
 #include "app.h"
+#include <pwd.h>
 #include <stdio.h>
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_wallpaper_draw.h>
 #include <srvros/desktop_scale.h>
 #include <string.h>
+#include <unistd.h>
 static struct desk_rect viewport(struct tool *t) { return (struct desk_rect){16,64,t->window.width-32,t->window.height-108}; }
 enum { DEVICES_BRIGHTNESS=332, DEVICES_SOUND=456, DEVICES_DISPLAY=752 };
 static void select_page(struct tool *t, enum settings_page page);
@@ -256,7 +258,9 @@ void tool_settings_audio(struct tool *t,const struct desk_packet *p) {
     struct srv_audio_status next;memcpy(&next,p->text,sizeof(next));
     t->audio_pending=0;
     if(next.version!=SRV_AUDIO_VERSION || next.state>SRV_AUDIO_FAULT || next.volume>100 || next.output>1) {
-        tool_status(t,"Sound controller returned an invalid reply.");return;
+        if(t->settings_page==SETTINGS_DEVICES || t->audio_requested!=SRV_AUDIO_QUERY)
+            tool_status(t,"Sound controller returned an invalid reply.");
+        return;
     }
     int old_available=audio_available(t),changed=memcmp(&next,&t->audio,sizeof(next))!=0;
     int route_changed=t->audio.output!=next.output;
@@ -357,7 +361,9 @@ void tool_settings_tick(struct tool *t) {
         } else if(!t->audio_serial || (uint64_t)srv_ticks()-t->audio_at>=100) audio_request(t,SRV_AUDIO_QUERY,0);
     }
     if(t->audio_pending && (uint64_t)srv_ticks()-t->audio_at>500) {
-        t->audio_pending=0;t->audio.state=SRV_AUDIO_UNAVAILABLE;tool_layout(t);tool_status(t,"Sound controller did not respond.");
+        t->audio_pending=0;t->audio.state=SRV_AUDIO_UNAVAILABLE;tool_layout(t);
+        if(t->settings_page==SETTINGS_DEVICES || t->audio_requested!=SRV_AUDIO_QUERY)
+            tool_status(t,"Sound controller did not respond.");
     }
     if(t->window.server && (!t->brightness_serial || t->brightness_refresh) && !t->brightness_pending) {
         t->brightness_refresh=0;brightness_request(t,0);
@@ -436,6 +442,10 @@ static void settings_controls(struct tool *t) {
         desk_ui_add(&t->ui,SETTINGS_DISPLAY_KEEP,DESK_CONTROL_BUTTON,&t->buttons[21],"Keep");
         desk_ui_add(&t->ui,SETTINGS_DISPLAY_REVERT,DESK_CONTROL_BUTTON,&t->buttons[22],"Revert");
         break;
+    case SETTINGS_USERS:
+        if(t->settings_user[0])
+            desk_ui_add(&t->ui,SETTINGS_MANAGE_USERS,DESK_CONTROL_BUTTON,&t->manage_users,"Sign Out to Manage…");
+        break;
     case SETTINGS_PAGE_COUNT:
         break;
     }
@@ -468,11 +478,14 @@ void tool_settings_init(struct tool *t) {
     desk_slider_init(&t->cursor_scale);
     desk_slider_range(&t->cursor_scale,DESK_CURSOR_SCALE_MIN,DESK_CURSOR_SCALE_MAX,DESK_CURSOR_SCALE_STEP);
     desk_tabs_init(&t->settings_tabs);
+    const struct passwd *account=getpwuid(geteuid());
+    if(account && account->pw_uid && !strncmp(account->pw_dir,"/fat/home/local-",16))
+        snprintf(t->settings_user,sizeof(t->settings_user),"%s",account->pw_name);
     desk_image_job_init(&t->wallpaper_job);
     t->wallpaper_scan=DESK_WALLPAPER_COUNT;
     t->settings_page=SETTINGS_APPEARANCE;
     settings_controls(t);
-    desk_log("desktools: settings pages=%u\n",(unsigned)SETTINGS_PAGE_COUNT);
+    desk_log("desktools: settings pages=%u\n",(unsigned)(t->settings_user[0]?SETTINGS_PAGE_COUNT:SETTINGS_USERS));
     tool_status(t,"Loading saved preferences…");
 }
 
@@ -593,18 +606,27 @@ static void devices_layout(struct tool *t,int top) {
 void tool_settings_layout(struct tool *t) {
     static const struct desk_tab tabs[]={
         {SETTINGS_APPEARANCE+1,"Appearance",0},{SETTINGS_WALLPAPER+1,"Wallpaper",0},
-        {SETTINGS_GENERAL+1,"General",0},{SETTINGS_DEVICES+1,"Devices",0}
+        {SETTINGS_GENERAL+1,"General",0},{SETTINGS_DEVICES+1,"Devices",0},{SETTINGS_USERS+1,"Users",0}
     };
     static const struct desk_tab compact[]={
         {SETTINGS_APPEARANCE+1,"Look",0},{SETTINGS_WALLPAPER+1,"Walls",0},
-        {SETTINGS_GENERAL+1,"Prefs",0},{SETTINGS_DEVICES+1,"Gear",0}
+        {SETTINGS_GENERAL+1,"Prefs",0},{SETTINGS_DEVICES+1,"Gear",0},{SETTINGS_USERS+1,"Users",0}
+    };
+    static const struct desk_tab narrow[]={
+        {SETTINGS_APPEARANCE+1,"Look",0},{SETTINGS_WALLPAPER+1,"Wall",0},
+        {SETTINGS_GENERAL+1,"Gen",0},{SETTINGS_DEVICES+1,"Gear",0},{SETTINGS_USERS+1,"User",0}
     };
     struct desk_rect view=viewport(t);
     int w=t->window.width,columns=wallpaper_columns(w);
-    int tab_space=(w-32)/SETTINGS_PAGE_COUNT-16;
-    const struct desk_tab *items=tab_space<desk_text_width(&desk_font_16,tabs[0].label)?compact:tabs;
-    if(strcmp(t->settings_tabs.items[0].label,items[0].label)) desk_tabs_items(&t->settings_tabs,items,SETTINGS_PAGE_COUNT);
-    desk_tabs_configure(&t->settings_tabs,(struct desk_rect){16,16,w-32,32},1);
+    unsigned tab_count=t->settings_user[0]?SETTINGS_PAGE_COUNT:SETTINGS_USERS;
+    int narrow_window=tab_count==SETTINGS_PAGE_COUNT && w<335;
+    int inset=narrow_window?2:16;
+    int tab_space=(w-2*inset)/(int)tab_count-16;
+    const struct desk_tab *items=narrow_window?narrow:
+        tab_space<desk_text_width(&desk_font_16,tabs[0].label)?compact:tabs;
+    if(t->settings_tabs.count!=tab_count || strcmp(t->settings_tabs.items[1].label,items[1].label))
+        desk_tabs_items(&t->settings_tabs,items,tab_count);
+    desk_tabs_configure(&t->settings_tabs,(struct desk_rect){inset,16,w-2*inset,32},1);
     struct appearance_metrics appearance=appearance_metrics(t);
     int wallpapers=0,custom=0;
     for(unsigned i=0;i<SETTINGS_WALLPAPER_COUNT;i++) if(gallery_visible(t,i)) {
@@ -615,7 +637,8 @@ void tool_settings_layout(struct tool *t) {
         [SETTINGS_APPEARANCE]=appearance.scale+76,
         [SETTINGS_WALLPAPER]=wallpaper_grid_top(t)+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP)+custom_rows*WALLPAPER_REMOVE_ROW,
         [SETTINGS_GENERAL]=366,
-        [SETTINGS_DEVICES]=DEVICES_DISPLAY+218
+        [SETTINGS_DEVICES]=DEVICES_DISPLAY+218,
+        [SETTINGS_USERS]=124
     };
     int old_limit=desk_scrollbar_limit(&t->settings_scroll);
     int at_bottom=old_limit>0 && t->settings_scroll.offset==old_limit;
@@ -627,6 +650,10 @@ void tool_settings_layout(struct tool *t) {
     case SETTINGS_WALLPAPER: wallpaper_layout(t,top,columns); break;
     case SETTINGS_GENERAL: general_layout(t,top); break;
     case SETTINGS_DEVICES: devices_layout(t,top); break;
+    case SETTINGS_USERS:
+        desk_button_configure(&t->manage_users,(struct desk_rect){24,top+80,192,32},
+            t->settings_user[0] && visible(t,top+80,32));
+        break;
     case SETTINGS_PAGE_COUNT: break;
     }
 }
@@ -738,6 +765,15 @@ static void devices_draw(struct tool *t,struct desk_canvas *c,const struct desk_
         desk_label_draw(c,(struct desk_rect){24,display+184,c->width-64,28},theme->body,"This scale needs a higher resolution.",theme->muted);
 }
 
+static void users_draw(const struct tool *t,struct desk_canvas *c,const struct desk_theme *theme,int top) {
+    const int width=c->width-64;
+    char label[60];
+    snprintf(label,sizeof(label),"Signed in as %s",t->settings_user);
+    desk_label_ellipsis(c,(struct desk_rect){24,top+4,width,24},theme->body,label,theme->text);
+    snprintf(label,sizeof(label),"UID %u · GID %u",(unsigned)geteuid(),(unsigned)getegid());
+    desk_label_ellipsis(c,(struct desk_rect){24,top+30,width,24},theme->body,label,theme->muted);
+}
+
 void tool_settings_draw(struct tool *t,struct desk_canvas *c) {
     struct desk_theme theme=desk_app_theme(&t->window);
     struct desk_rect old=c->clip,view=viewport(t);
@@ -747,6 +783,7 @@ void tool_settings_draw(struct tool *t,struct desk_canvas *c) {
     case SETTINGS_APPEARANCE: appearance_draw(t,c,&theme,top); break;
     case SETTINGS_GENERAL: general_draw(t,c,&theme,top); break;
     case SETTINGS_DEVICES: devices_draw(t,c,&theme,top); break;
+    case SETTINGS_USERS: users_draw(t,c,&theme,top); break;
     case SETTINGS_WALLPAPER: case SETTINGS_PAGE_COUNT: break;
     }
     desk_ui_draw(c,&t->ui,&theme);
@@ -774,7 +811,9 @@ void tool_settings_action(struct tool *t,struct desk_action a) {
     }
     int activated=(a.flags&DESK_WIDGET_ACTIVATED)!=0;
     struct desk_preferences value=t->preferences;
-    if(activated && a.id==SETTINGS_WIFI) tool_launch(t,DESK_APP_SETTINGS,"--wifi");
+    if(activated && a.id==SETTINGS_MANAGE_USERS && t->manage_users.enabled)
+        tool_launch(t,DESK_APP_SETTINGS,"--manage-users");
+    else if(activated && a.id==SETTINGS_WIFI) tool_launch(t,DESK_APP_SETTINGS,"--wifi");
     else if(activated && a.id==SETTINGS_DISPLAY_MODE && t->buttons[18].enabled) {
         unsigned i=0;while(i<t->display.mode_count && (t->display.modes[i].width!=t->display_width || t->display.modes[i].height!=t->display_height)) i++;
         i=i<t->display.mode_count?(i+1)%t->display.mode_count:0;t->display_width=t->display.modes[i].width;t->display_height=t->display.modes[i].height;

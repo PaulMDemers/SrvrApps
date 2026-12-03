@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static struct tool app;
 void tool_status(struct tool *t,const char *message) {
@@ -340,7 +341,10 @@ int main(int argc,char **argv) {
     tool_timing_end(t->role,0,"pool-init",timing);
     desk_log("desktools: starting role=%s\n",desk_application_info(t->role)->role);
     timing=tool_timing_begin(t->role,0,"window-open");
-    int opened=desk_app_open(&t->window,t->role==DESK_APP_TEXT?"Text — Untitled":desk_application_info(t->role)->title,t->role==DESK_APP_SYSTEM?760:t->role==DESK_APP_CALCULATOR?640:t->role<=2?720:560,t->role==DESK_APP_SYSTEM?500:t->role==DESK_APP_CALCULATOR?520:t->role==DESK_APP_SETTINGS?560:t->role<=2?480:320);
+    int width=t->role==DESK_APP_SYSTEM?760:t->role==DESK_APP_CALCULATOR?640:t->role<=2?720:560;
+    if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && geteuid())width=640;
+    int opened=desk_app_open(&t->window,t->role==DESK_APP_TEXT?"Text — Untitled":desk_application_info(t->role)->title,width,
+        t->role==DESK_APP_SYSTEM?500:t->role==DESK_APP_CALCULATOR?520:t->role==DESK_APP_SETTINGS?560:t->role<=2?480:320);
     tool_timing_end(t->role,0,"window-open",timing);if(opened)return 1;
     desk_log("desktools: window-request role=%s pid=%llu at_us=%llu\n",desk_application_info(t->role)->role,(unsigned long long)srv_getpid(),(unsigned long long)srv_monotonic_us());
     timing=tool_timing_begin(t->role,t->window.window,"role-init");
