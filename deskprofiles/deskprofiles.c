@@ -11,16 +11,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define LIMIT 64
 #define PATH_CAP DESK_PICKER_PATH
-enum { TABS=1, ALIAS, ADD, REMOVE, SOURCE, REVIEW, BACK, CONFIRM, LIST, REPORT, IMPORT, EXPORT, CLOSE, CREATE, CREATE_NAME, CREATE_ALIAS };
-enum { EDITING, PREVIEWING, REVIEWING, TRANSFERRING, COMPLETE, FAILED };
+enum { TABS=1, ALIAS, ADD, REMOVE, SOURCE, REVIEW, BACK, CONFIRM, LIST, REPORT, IMPORT, EXPORT, CLOSE, CREATE, CREATE_NAME, CREATE_ALIAS, RECOVER };
+enum { EDITING, SELECTING, PREVIEWING, REVIEWING, TRANSFERRING, COMPLETE, FAILED };
 enum { PICK_DOCUMENT=1, PICK_BUNDLE, PICK_OUTPUT };
 struct stream { int fd,eof,truncated; size_t used,cap; char *data; };
 struct request {
-    int mutate,operation,session_valid; unsigned count;
+    int mutate,operation,session_valid,account,catalog; unsigned count;
     struct srv_profile_session session;
+    char selection[18],source_hash[65];
     char docs[LIMIT][PATH_CAP],bundle[PATH_CAP],output[PATH_CAP],home[PATH_CAP],alias[96],name[96],uuid[37],fingerprint[65],uid[24],gid[24],diagnostic[64];
 };
 struct app {
@@ -31,7 +33,9 @@ struct app {
     struct desk_document report; char report_text[6][4096];
     struct desk_file_picker picker; struct desk_chooser chooser; struct desk_file_job file_job;
     struct desk_file_entry entries[DESK_FILE_ENTRIES]; struct desk_list_item items[DESK_FILE_ENTRIES]; char details[DESK_FILE_ENTRIES][32];
-    int file_ready,picker_open,pick_kind,state,quit,close_pending;
+    int file_ready,picker_open,pick_kind,state,quit,close_pending,account,include_settings;
+    uint64_t selected_docs;
+    char source_hash[65];
     char bundle[PATH_CAP],output[PATH_CAP],home[PATH_CAP],uuid[37],fingerprint[65],uid[24],gid[24],status[256];
     char out[16385],err[4097],diagnostic[64]; struct stream stdout_stream,stderr_stream;
     uint64_t pid,exit_status,now; int reaped,transport_error; struct srv_profile_session session; int session_valid;
@@ -40,27 +44,47 @@ struct app {
 static struct app a;
 static int importing(void) { return desk_tabs_selected(&a.tabs)==IMPORT; }
 static int creating(void) { return desk_tabs_selected(&a.tabs)==CREATE; }
-static const char *local_alias(void) { return creating()?a.create_alias_text.data:a.alias_text.data; }
-static const char *operation(void) { return creating()?"create":importing()?"import":"export"; }
+static int recovering(void) { return desk_tabs_selected(&a.tabs)==RECOVER; }
+static const char *local_alias(void) {
+    if(a.account)return strrchr(a.session.home,'/')+7;
+    return creating()?a.create_alias_text.data:a.alias_text.data;
+}
+static const char *operation(void) { return recovering()?"recover":creating()?"create":importing()?"import":"export"; }
 static void status(const char *s) { snprintf(a.status,sizeof(a.status),"%s",s);a.window.dirty=1; }
 static void trace(const char *state,const char *result) { desk_log("profile-ui: state=%s operation=%s result=%s\n",state,operation(),result); }
-static void rows(void) { for(unsigned i=0;i<a.count;i++) a.doc_items[i]=(struct desk_list_item){.label=a.docs[i],.id=i+1};desk_list_set_items(&a.list,a.doc_items,a.count); }
+static void rows(void) {
+    int selected=a.list.selected;
+    for(unsigned i=0;i<a.count;i++)a.doc_items[i]=(struct desk_list_item){
+        .label=a.docs[i],.id=i+1,.detail=a.account?(a.selected_docs&(UINT64_C(1)<<i)?"Included":"Skipped"):NULL};
+    desk_list_set_items(&a.list,a.doc_items,a.count);
+    if(selected>=0 && (unsigned)selected<a.count)a.list.selected=selected;
+}
 static void layout(void) {
-    int w=a.window.width,h=a.window.height,edit=a.state==EDITING&&!a.picker_starting&&!a.close_pending,view=a.state!=EDITING,busy=a.state==PREVIEWING||a.state==TRANSFERRING,imp=importing(),create=creating();
+    int w=a.window.width,h=a.window.height,edit=a.state==EDITING&&!a.picker_starting&&!a.close_pending;
+    int select=a.state==SELECTING,view=a.state!=EDITING&&!select,busy=a.state==PREVIEWING||a.state==TRANSFERRING;
+    int imp=importing(),create=creating(),exporting=!imp&&!create&&!recovering();
     desk_tabs_configure(&a.tabs,(struct desk_rect){12,10,w-24,30},edit&&!a.picker_open);
     desk_edit_configure(&a.create_name,edit&&create?(struct desk_rect){112,50,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&create);
     desk_edit_configure(&a.create_alias,edit&&create?(struct desk_rect){112,92,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&create);
-    desk_edit_configure(&a.alias,edit&&imp?(struct desk_rect){112,92,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&imp);
-    desk_button_configure(&a.source,edit&&!create?(struct desk_rect){12,50,116,28}:(struct desk_rect){0},edit&&!create);
-    desk_button_configure(&a.add,edit&&!imp&&!create?(struct desk_rect){12,92,80,28}:(struct desk_rect){0},edit&&!imp&&!create&&a.count<LIMIT);
-    desk_button_configure(&a.remove,edit&&!imp&&!create?(struct desk_rect){100,92,80,28}:(struct desk_rect){0},edit&&!imp&&!create&&a.count>0);
-    desk_list_configure(&a.list,edit&&!imp&&!create?(struct desk_rect){12,128,w-24,h-208}:(struct desk_rect){0},edit&&!imp&&!create);
+    desk_edit_configure(&a.alias,edit&&imp&&!a.account?(struct desk_rect){112,92,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&imp&&!a.account);
+    desk_button_configure(&a.source,edit&&(imp||exporting)?(struct desk_rect){12,50,116,28}:(struct desk_rect){0},edit&&(imp||exporting));
+    desk_button_configure(&a.add,select?(struct desk_rect){12,56,126,28}:edit&&exporting?(struct desk_rect){12,92,80,28}:(struct desk_rect){0},
+        select?a.count>0:edit&&exporting&&a.count<LIMIT);
+    desk_button_configure(&a.remove,select?(struct desk_rect){146,56,120,28}:edit&&exporting?(struct desk_rect){100,92,80,28}:(struct desk_rect){0},
+        select||(edit&&exporting&&a.count>0));
+    desk_list_configure(&a.list,select?(struct desk_rect){12,94,w-24,h-174}:edit&&exporting?(struct desk_rect){12,128,w-24,h-208}:(struct desk_rect){0},select||(edit&&exporting));
     desk_document_configure(&a.report,view?(struct desk_rect){12,50,w-24,h-((a.state==REVIEWING&&!imp&&!create)?166:130)}:(struct desk_rect){0},&desk_font_16,view);
-    desk_button_configure(&a.review,edit?(struct desk_rect){w-112,h-68,100,28}:(struct desk_rect){0},edit);
-    desk_button_configure(&a.back,view&&!busy?(struct desk_rect){12,h-68,80,28}:(struct desk_rect){0},view&&!busy);
+    int review_width=a.account?134:100;
+    desk_button_configure(&a.review,edit||select?(struct desk_rect){w-12-review_width,h-68,review_width,28}:(struct desk_rect){0},edit||select);
+    desk_button_configure(&a.back,(view&&!busy)||select?(struct desk_rect){12,h-68,80,28}:(struct desk_rect){0},(view&&!busy)||select);
     desk_button_configure(&a.confirm,a.state==REVIEWING?(struct desk_rect){w-112,h-68,100,28}:(struct desk_rect){0},a.state==REVIEWING);
+    if(a.account) {
+        a.ui.controls[4].label=select?"Toggle document":"Add";
+        a.ui.controls[5].label=select?(a.include_settings?"Settings on":"Settings off"):"Remove";
+    }
     a.ui.controls[6].label=imp?"Choose bundle":"Destination";
-    a.ui.controls[9].label=create?"Create":imp?"Import":"Export";
+    a.ui.controls[7].label=recovering()?"Check recovery":select?"Review selection":a.account?"Inspect bundle":"Review";
+    a.ui.controls[9].label=recovering()?"Resume":create?"Create":imp?"Import":"Export";
     desk_picker_configure(&a.picker,(struct desk_rect){0,0,w,h});desk_ui_layout_changed(&a.ui);
     desk_ui_window_focus(&a.ui,a.window.focused&&!a.picker_open);desk_picker_focus(&a.picker,a.window.focused&&a.picker_open);a.window.dirty=1;
 }
@@ -85,7 +109,12 @@ static void *command_worker(void *unused) {
     if(!srv_profile_environment_init(&env,&session,"/fat/bin")) goto failed;
     char stop[96];if(r->diagnostic[0]) { snprintf(stop,sizeof(stop),"SRVROS_PROFILE_STOP_AFTER=%s",r->diagnostic);env.envp[env.count++]=stop;env.envp[env.count]=NULL; }
     char *argv[LIMIT+10];unsigned n=0;argv[n++]="/fat/bin/profile";
-    if(r->operation==CREATE) { argv[n++]=r->mutate?"create-reviewed":"preview-create";argv[n++]=r->home;argv[n++]=r->alias;argv[n++]=r->name;
+    if(r->operation==RECOVER) argv[n++]=r->mutate?"account-recover":"check-account-recover";
+    else if(r->account && r->operation==IMPORT) {
+        argv[n++]=r->mutate?"account-import-selection":r->catalog?"preview-account-import":"preview-account-selection";
+        argv[n++]=r->bundle;
+        if(!r->catalog) { argv[n++]=r->selection;argv[n++]=r->mutate?r->fingerprint:r->source_hash; }
+    } else if(r->operation==CREATE) { argv[n++]=r->mutate?"create-reviewed":"preview-create";argv[n++]=r->home;argv[n++]=r->alias;argv[n++]=r->name;
         if(r->mutate) { argv[n++]=r->uid;argv[n++]=r->gid;argv[n++]=r->uuid;argv[n++]=r->fingerprint; }
     } else if(r->operation==IMPORT) { argv[n++]=r->mutate?"import-reviewed":"preview-import";argv[n++]=r->bundle;argv[n++]=r->home;argv[n++]=r->alias;
         if(r->mutate) { argv[n++]=r->uid;argv[n++]=r->gid;argv[n++]=r->fingerprint; }
@@ -116,6 +145,11 @@ failed:
 }
 static int start(int mutate) {
     struct request *r=&a.request;memset(r,0,sizeof(*r));r->mutate=mutate;r->operation=(int)desk_tabs_selected(&a.tabs);r->session_valid=a.session_valid;r->session=a.session;r->count=a.count;
+    r->account=a.account;r->catalog=a.account&&importing()&&a.state==EDITING&&!mutate;
+    if(r->account) {
+        snprintf(r->selection,sizeof(r->selection),"%u%016llx",(unsigned)a.include_settings,(unsigned long long)a.selected_docs);
+        snprintf(r->source_hash,sizeof(r->source_hash),"%s",a.source_hash);
+    }
     memcpy(r->docs,a.docs,sizeof(r->docs));snprintf(r->bundle,sizeof(r->bundle),"%s",a.bundle);snprintf(r->output,sizeof(r->output),"%s",a.output);
     snprintf(r->home,sizeof(r->home),"%s",a.home);snprintf(r->alias,sizeof(r->alias),"%s",local_alias());snprintf(r->name,sizeof(r->name),"%s",a.create_name_text.data);snprintf(r->uuid,sizeof(r->uuid),"%s",a.uuid);snprintf(r->fingerprint,sizeof(r->fingerprint),"%s",a.fingerprint);
     snprintf(r->uid,sizeof(r->uid),"%s",a.uid);snprintf(r->gid,sizeof(r->gid),"%s",a.gid);snprintf(r->diagnostic,sizeof(r->diagnostic),"%s",a.diagnostic);
@@ -126,7 +160,10 @@ static int start(int mutate) {
     status("Working…");trace(mutate?"transferring":"previewing","started");layout();return 0;
 }
 static const char *json_string(cJSON *o,const char *key) { cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);return cJSON_IsString(v)?v->valuestring:NULL; }
-static int integer(cJSON *v,unsigned *out) { if(!cJSON_IsNumber(v)||v->valuedouble<0||v->valuedouble>2147483647||v->valuedouble!=(double)v->valueint) return 0;*out=(unsigned)v->valueint;return 1; }
+static int integer(cJSON *v,unsigned *out) {
+    if(!cJSON_IsNumber(v)||v->valuedouble<0||v->valuedouble>UINT32_MAX)return 0;
+    *out=(unsigned)v->valuedouble;return (double)*out==v->valuedouble;
+}
 static int parse_review(void) {
     if(a.stdout_stream.truncated || memchr(a.out,0,a.stdout_stream.used)) return -1;
     const char *end=NULL;cJSON *j=cJSON_ParseWithOpts(a.out,&end,0);if(!j)return -1;while(end&&(*end==' '||*end=='\n'||*end=='\r'||*end=='\t'))end++;
@@ -137,6 +174,7 @@ static int parse_review(void) {
     for(unsigned i=0;i<64;i++) if(!((hash[i]>='0'&&hash[i]<='9')||(hash[i]>='a'&&hash[i]<='f')))goto bad;
     if(importing()||creating()) { unsigned uid,gid;const char *home=json_string(dest,"home"),*alias=json_string(dest,"alias");
         if(!home||strcmp(home,a.home)||!alias||strcmp(alias,local_alias())||!integer(cJSON_GetObjectItemCaseSensitive(dest,"uid"),&uid)||!uid||!integer(cJSON_GetObjectItemCaseSensitive(dest,"gid"),&gid)||!gid) goto bad;
+        if(a.account && (uid!=getuid() || gid!=getgid()))goto bad;
         snprintf(a.uid,sizeof(a.uid),"%u",uid);snprintf(a.gid,sizeof(a.gid),"%u",gid);
     }
     if(creating()) {
@@ -170,6 +208,19 @@ static int parse_review(void) {
     cJSON *v=cJSON_GetObjectItemCaseSensitive(prefs,"text_size");unsigned value;
     if(v) { if(!integer(v,&value)||(value!=16&&value!=20))goto bad;found++;pref_used+=(size_t)snprintf(a.report_text[1]+pref_used,sizeof(a.report_text[1])-pref_used,"Text size: %s\n",value==16?"Standard":"Larger"); }
     v=cJSON_GetObjectItemCaseSensitive(prefs,"clock_flags");if(v) { if(!integer(v,&value)||value>3)goto bad;found++;pref_used+=(size_t)snprintf(a.report_text[1]+pref_used,sizeof(a.report_text[1])-pref_used,"24-hour clock: %s\nShow date: %s\n",value&1?"On":"Off",value&2?"On":"Off"); }
+    static const struct { const char *key,*label; } additional[]={
+        {"cursor_icon","Cursor icon"},{"cursor_scale","Cursor scale (%)"},{"image_wallpaper","Wallpaper image"},
+        {"wallpaper_layout","Wallpaper layout"},{"wallpaper_mode","Wallpaper mode"},
+        {"slideshow_mask","Slideshow image selection"},{"slideshow_minutes","Slideshow interval (minutes)"},
+        {"daylight_wallpaper","Daylight wallpaper"}
+    };
+    for(unsigned i=0;i<sizeof(additional)/sizeof(*additional);i++) {
+        v=cJSON_GetObjectItemCaseSensitive(prefs,additional[i].key);
+        if(!v)continue;
+        if(!integer(v,&value))goto bad;
+        found++;
+        pref_used+=(size_t)snprintf(a.report_text[1]+pref_used,sizeof(a.report_text[1])-pref_used,"%s: %u\n",additional[i].label,value);
+    }
     if(creating()&&found!=6)goto bad;
     if(!found)snprintf(a.report_text[1]+pref_used,sizeof(a.report_text[1])-pref_used,"No portable preferences in this profile.");
     memset(a.report_text[2],0,sizeof(a.report_text[2]));memset(a.report_text[3],0,sizeof(a.report_text[3]));memset(a.report_text[4],0,sizeof(a.report_text[4]));size_t used[3]={0,0,0};unsigned idx=0;
@@ -178,7 +229,19 @@ static int parse_review(void) {
         if(n<0||(size_t)n>=sizeof(a.report_text[2])-used[idx]) { a.report_text[2+idx][used[idx]]=0;if(idx==2)goto bad;idx++;n=snprintf(a.report_text[2+idx],sizeof(a.report_text[2+idx]),"%s — %u bytes\n",path,size);if(n<0||(size_t)n>=sizeof(a.report_text[2+idx]))goto bad; }used[idx]+=(size_t)n;
     }
     if(total!=bytes)goto bad;
-    snprintf(a.report_text[5],sizeof(a.report_text[5]),"%s",creating()?"Confirm to create this profile. Select it in the next startup chooser; current apps keep their existing home.":importing()?"Confirm to import. The profile will be available in the next startup chooser.":"Selected document bytes may contain sensitive content. Confirm to create a new bundle; existing files are never overwritten.");
+    if(a.request.catalog) {
+        a.count=0;
+        cJSON_ArrayForEach(d,docs) {
+            const char *path=json_string(d,"path");
+            if(strlen(path)>=PATH_CAP)goto bad;
+            strcpy(a.docs[a.count++],path);
+        }
+        a.selected_docs=a.count==64?UINT64_MAX:(UINT64_C(1)<<a.count)-1;
+        a.include_settings=found!=0;
+        snprintf(a.source_hash,sizeof(a.source_hash),"%s",hash);
+        rows();cJSON_Delete(j);return 0;
+    }
+    snprintf(a.report_text[5],sizeof(a.report_text[5]),"%s",a.account?"Selected files go into portable-profile/Documents in your home. Imported settings take effect at your next sign-in.":creating()?"Confirm to create this profile. Select it in the next startup chooser; current apps keep their existing home.":importing()?"Confirm to import. The profile will be available in the next startup chooser.":"Selected document bytes may contain sensitive content. Confirm to create a new bundle; existing files are never overwritten.");
     struct desk_document_block b[]={{1,DESK_DOCUMENT_HEADING,a.report_text[0]},{2,DESK_DOCUMENT_PARAGRAPH,a.report_text[1]},{3,DESK_DOCUMENT_PARAGRAPH,a.report_text[2][0]?a.report_text[2]:"No documents selected."},{4,DESK_DOCUMENT_PARAGRAPH,a.report_text[3]},{5,DESK_DOCUMENT_PARAGRAPH,a.report_text[4]},{6,DESK_DOCUMENT_NOTE,a.report_text[5]}};
     if(desk_document_set(&a.report,b,6))goto bad;
     cJSON_Delete(j);return 0;
@@ -189,24 +252,37 @@ static void poll_child(void) {
     (void)pthread_join(a.worker,NULL);a.worker_active=0;int was=a.state;
     if(a.reaped)desk_log("profile-ui: state=worker operation=%s result=reaped status=%llu stdout_eof=1 stderr_eof=1\n",operation(),(unsigned long long)a.exit_status);
     for(size_t i=0;i<a.stderr_stream.used;i++) { unsigned char c=a.err[i];if((c<32&&c!='\n'&&c!='\t')||c>=127)a.err[i]='?'; }
-    if(a.transport_error||a.exit_status || (was==PREVIEWING&&parse_review())) {
+    if(a.transport_error||a.exit_status || (was==PREVIEWING&&!recovering()&&parse_review())) {
         a.state=FAILED;
         snprintf(a.report_text[0],sizeof(a.report_text[0]),"%s",was==TRANSFERRING?(creating()?"Creation did not complete":"Transfer did not complete"):"Review could not be prepared");
         const char *error=a.err[0]?a.err:"The profile operation could not be completed.";size_t length=strlen(error),first=length>4000?4000:length;
         memcpy(a.report_text[1],error,first);a.report_text[1][first]=0;snprintf(a.report_text[2],sizeof(a.report_text[2]),"%s%s",error+first,a.stderr_stream.truncated?"\n[Further error output was truncated.]":"");
-        snprintf(a.report_text[3],sizeof(a.report_text[3]),"%s",was!=TRANSFERRING?"Go back to check the inputs and try review again.":creating()?"If creation was interrupted, restart and use the profile chooser recovery before trying again.":importing()?"If an import was interrupted, preserve the original bundle. Restart and use the existing profile chooser recovery before trying again.":"An incomplete bundle may remain at the destination. Keep it and choose a fresh filename before retrying.");
+        snprintf(a.report_text[3],sizeof(a.report_text[3]),"%s",a.account?"Keep the original bundle in place. Use the Recover tab to resume an interrupted import.":was!=TRANSFERRING?"Go back to check the inputs and try review again.":creating()?"If creation was interrupted, restart and use the profile chooser recovery before trying again.":importing()?"If an import was interrupted, preserve the original bundle. Restart and use the existing profile chooser recovery before trying again.":"An incomplete bundle may remain at the destination. Keep it and choose a fresh filename before retrying.");
         struct desk_document_block b[]={{1,DESK_DOCUMENT_HEADING,a.report_text[0]},{2,DESK_DOCUMENT_PARAGRAPH,a.report_text[1]},{3,DESK_DOCUMENT_PARAGRAPH,a.report_text[2]},{4,DESK_DOCUMENT_NOTE,a.report_text[3]}};desk_document_set(&a.report,b,4);
         status("Read the details, then go back to your inputs.");trace("editing","error");if(a.diagnostic[0])desk_log("profile-ui: checkpoint=%s result=error\n",a.diagnostic);
         if(a.close_pending && !a.window.failed && !a.window.closed) {
             a.close_pending=0;desk_app_cancel_close(&a.window);trace("closing","canceled-error");
         }
-    } else if(was==PREVIEWING) { a.state=REVIEWING;status("Review all details, then confirm or go back.");trace("reviewing","ready"); }
-    else { a.state=COMPLETE;report(creating()?"Profile created":"Transfer complete",creating()?"Select the new profile in the next startup chooser. Current apps keep their existing home.":importing()?"The profile is available in the next startup chooser. The current session has not changed.":"The profile bundle was created at the selected destination.");status(creating()?"Profile created.":"Transfer complete.");trace("complete","success"); }
+    } else if(was==PREVIEWING && a.request.catalog) {
+        a.state=SELECTING;status("Choose documents and settings to import.");trace("selecting","ready");
+    } else if(was==PREVIEWING) {
+        a.state=REVIEWING;
+        if(recovering())report("Resume interrupted import","The original bundle and pending import match. Resume to finish the reviewed transfer.");
+        status("Review all details, then confirm or go back.");trace("reviewing","ready");
+    } else {
+        a.state=COMPLETE;
+        report(creating()?"Profile created":"Transfer complete",a.account?"Open portable-profile/Documents in Files. Imported settings take effect at your next sign-in.":creating()?"Select the new profile in the next startup chooser. Current apps keep their existing home.":importing()?"The profile is available in the next startup chooser. The current session has not changed.":"The profile bundle was created at the selected destination.");
+        status(creating()?"Profile created.":"Transfer complete.");trace("complete","success");
+    }
     layout();if(a.close_pending)a.quit=1;
 }
 static int alias_valid(const char *s) { size_t n=strlen(s);if(!n||n>32||s[0]<'a'||s[0]>'z')return 0;for(size_t i=0;i<n;i++)if(!((s[i]>='a'&&s[i]<='z')||(s[i]>='0'&&s[i]<='9')||s[i]=='_'||s[i]=='-'))return 0;return 1; }
 static void begin_review(void) {
-    if(creating()) { if(!a.create_name_text.data[0]) { status("Enter a display name.");return; }
+    if(a.account) {
+        if(importing() && !a.bundle[0]) { status("Choose a profile bundle first.");return; }
+        if(a.state==SELECTING && !a.include_settings && !a.selected_docs) { status("Choose at least one document or include settings.");return; }
+        snprintf(a.home,sizeof(a.home),"%s/portable-profile",a.session.home);
+    } else if(creating()) { if(!a.create_name_text.data[0]) { status("Enter a display name.");return; }
         if(!alias_valid(local_alias())) { status("Use a local name starting with a lowercase letter; use lowercase letters, digits, - or _ (up to 32).");return; }
         snprintf(a.home,sizeof(a.home),"/fat/home/%s",local_alias());
     } else if(importing()) { if(!a.bundle[0]) { status("Choose a profile bundle first.");return; }if(!alias_valid(a.alias_text.data)) { status("Use a local name starting with a lowercase letter; use lowercase letters, digits, - or _ (up to 32). ");return; }
@@ -248,7 +324,7 @@ static void picker_action(struct desk_picker_result r) {
         const char *relative=selected.path+n+1;for(unsigned i=0;i<a.count;i++)if(!strcmp(a.docs[i],relative)) { status("That document is already selected.");return; }
         if(a.count>=LIMIT) { status("At most 64 documents may be selected.");return; }
         snprintf(a.docs[a.count++],PATH_CAP,"%s",relative);rows();status("Document added. Add more files or review.");
-    } else if(kind==PICK_BUNDLE) { snprintf(a.bundle,sizeof(a.bundle),"%s",selected.path);status("Bundle selected. Enter a local name and review."); }
+    } else if(kind==PICK_BUNDLE) { snprintf(a.bundle,sizeof(a.bundle),"%s",selected.path);status(a.account?"Bundle selected. Inspect it to choose what to import.":"Bundle selected. Enter a local name and review."); }
     else { snprintf(a.output,sizeof(a.output),"%s",selected.path);status("Destination selected. Existing files cannot be overwritten."); }
     desk_log("profile-ui: state=picker operation=%s result=selected kind=%d\n",operation(),kind);layout();
 }
@@ -256,14 +332,28 @@ static void request_close(void) { if(a.worker_active||a.picker_starting) { if(a.
 static void action(struct desk_action x) {
     if(x.flags&DESK_WIDGET_REDRAW)a.window.dirty=1;
     if(a.close_pending||a.picker_starting)return;
-    if(x.id==TABS&&(x.flags&DESK_WIDGET_CHANGED)) { layout();status(creating()?"Enter a display name and local name.":importing()?"Choose a bundle and local name.":"Select Documents files and a new destination.");return; }
+    if(x.id==TABS&&(x.flags&DESK_WIDGET_CHANGED)) {
+        layout();status(recovering()?"Check the pending import before resuming.":a.account?"Choose a portable profile bundle.":creating()?"Enter a display name and local name.":importing()?"Choose a bundle and local name.":"Select Documents files and a new destination.");return;
+    }
     if(!(x.flags&DESK_WIDGET_ACTIVATED))return;
     switch(x.id) {
     case SOURCE:picker_open(importing()?PICK_BUNDLE:PICK_OUTPUT);break;
-    case ADD:if(!a.session_valid||!a.session.id[0])status("Export requires an active profile.");else picker_open(PICK_DOCUMENT);break;
-    case REMOVE:if(a.list.selected>=0&&(unsigned)a.list.selected<a.count) { unsigned i=(unsigned)a.list.selected;if(i+1<a.count)memmove(a.docs[i],a.docs[i+1],(a.count-i-1)*sizeof(a.docs[0]));a.count--;rows();status("Document removed from selection.");layout(); }break;
+    case ADD:
+        if(a.state==SELECTING && a.list.selected>=0 && (unsigned)a.list.selected<a.count) {
+            a.selected_docs^=UINT64_C(1)<<a.list.selected;
+            rows();a.window.dirty=1;
+        } else if(a.state!=SELECTING) {
+            if(!a.session_valid||!a.session.id[0])status("Export requires an active profile.");
+            else picker_open(PICK_DOCUMENT);
+        }
+        break;
+    case REMOVE:
+        if(a.state==SELECTING) { a.include_settings=!a.include_settings;layout(); }
+        else if(a.list.selected>=0&&(unsigned)a.list.selected<a.count) { unsigned i=(unsigned)a.list.selected;if(i+1<a.count)memmove(a.docs[i],a.docs[i+1],(a.count-i-1)*sizeof(a.docs[0]));a.count--;rows();status("Document removed from selection.");layout(); }
+        break;
     case REVIEW:begin_review();break;
-    case BACK:a.state=EDITING;status("Inputs retained. Change them or review again.");trace("editing","back");layout();break;
+    case BACK:a.state=a.account&&importing()&&a.state==REVIEWING?SELECTING:EDITING;
+        status("Inputs retained. Change them or review again.");trace("editing","back");layout();break;
     case CONFIRM:if(a.state==REVIEWING&&start(1))status(creating()?"Could not start profile creation.":"Could not start the transfer.");break;
     case CLOSE:request_close();break;
     }
@@ -277,9 +367,14 @@ static void draw(struct desk_canvas *c) {
         desk_label_ellipsis(c,(struct desk_rect){12,162,c->width-24,24},&desk_font_16,"Available in the next startup chooser.",theme.muted);
         char destination[160];snprintf(destination,sizeof(destination),"Destination: /fat/home/%s",a.create_alias_text.data);
         desk_label_ellipsis(c,(struct desk_rect){12,188,c->width-24,24},&desk_font_16,destination,theme.muted);
+    } else if(a.state==EDITING && recovering()) {
+        desk_label_ellipsis(c,(struct desk_rect){12,54,c->width-24,24},&desk_font_16,"Keep the original bundle at its reviewed location.",theme.muted);
+        desk_label_ellipsis(c,(struct desk_rect){12,82,c->width-24,24},&desk_font_16,"Check the pending import to see whether it can resume.",theme.muted);
     } else if(a.state==EDITING) {
         desk_label_ellipsis(c,(struct desk_rect){140,53,c->width-152,24},&desk_font_16,importing()?(a.bundle[0]?a.bundle:"No bundle selected"):(a.output[0]?a.output:"No destination selected"),theme.muted);
-        if(importing()) { desk_label_draw(c,(struct desk_rect){12,96,96,22},&desk_font_16,"Local name",theme.muted);desk_label_ellipsis(c,(struct desk_rect){12,136,c->width-24,24},&desk_font_16,"The imported profile will appear in the next startup chooser.",theme.muted); }
+        if(importing() && a.account)
+            desk_label_ellipsis(c,(struct desk_rect){12,96,c->width-24,24},&desk_font_16,"Import into your account’s portable-profile folder.",theme.muted);
+        else if(importing()) { desk_label_draw(c,(struct desk_rect){12,96,96,22},&desk_font_16,"Local name",theme.muted);desk_label_ellipsis(c,(struct desk_rect){12,136,c->width-24,24},&desk_font_16,"The imported profile will appear in the next startup chooser.",theme.muted); }
     }
     if(a.state==REVIEWING&&!importing()&&!creating()) {
         desk_label_draw(c,(struct desk_rect){12,c->height-112,c->width-24,20},&desk_font_16,"Selected files may contain",theme.text);
@@ -291,8 +386,12 @@ static void draw(struct desk_canvas *c) {
 static int diagnostic_valid(const char *s) { static const char *allowed[]={"journal","directories","copy-partial","document","identity","commit-ready","export-partial","published"};for(unsigned i=0;i<sizeof(allowed)/sizeof(*allowed);i++)if(!strcmp(s,allowed[i]))return 1;return 0; }
 int main(int argc,char **argv) {
     for(int i=1;i<argc;i++) { if(i==1&&!strcmp(argv[i],"profiles"))continue;if(i==2&&!argv[i][0]&&!strcmp(argv[1],"profiles"))continue;if(!strncmp(argv[i],"--stop-after=",13)&&diagnostic_valid(argv[i]+13)&&!a.diagnostic[0])snprintf(a.diagnostic,sizeof(a.diagnostic),"%s",argv[i]+13);else return 1; }
-    a.session_valid=srv_profile_session_from_env(&a.session);desk_ui_init(&a.ui);desk_tabs_init(&a.tabs);
-    const struct desk_tab tabs[]={{IMPORT,"Import",0},{EXPORT,"Export",0},{CREATE,"Create",0}};desk_tabs_items(&a.tabs,tabs,3);
+    a.session_valid=srv_profile_session_from_env(&a.session);
+    a.account=geteuid()!=0 && a.session_valid && !*a.session.id && srv_profile_account_home_valid(a.session.home);
+    desk_ui_init(&a.ui);desk_tabs_init(&a.tabs);
+    const struct desk_tab tabs[]={{IMPORT,"Import",0},{EXPORT,"Export",0},{CREATE,"Create",0}};
+    const struct desk_tab account_tabs[]={{IMPORT,"Import",0},{RECOVER,"Recover",0}};
+    desk_tabs_items(&a.tabs,a.account?account_tabs:tabs,a.account?2:3);
     desk_text_buffer_init(&a.alias_text,a.alias_storage[0],a.alias_storage[1],sizeof(a.alias_storage[0]));desk_edit_init(&a.alias,&a.alias_text,0);
     desk_text_buffer_init(&a.create_alias_text,a.create_alias_storage[0],a.create_alias_storage[1],sizeof(a.create_alias_storage[0]));desk_edit_init(&a.create_alias,&a.create_alias_text,0);
     desk_text_buffer_init(&a.create_name_text,a.create_name_storage[0],a.create_name_storage[1],sizeof(a.create_name_storage[0]));desk_edit_init(&a.create_name,&a.create_name_text,0);
@@ -302,7 +401,7 @@ int main(int argc,char **argv) {
     desk_ui_add(&a.ui,CREATE_NAME,DESK_CONTROL_EDIT,&a.create_name,NULL);desk_ui_add(&a.ui,CREATE_ALIAS,DESK_CONTROL_EDIT,&a.create_alias,NULL);
     desk_ui_add(&a.ui,ADD,DESK_CONTROL_BUTTON,&a.add,"Add");desk_ui_add(&a.ui,REMOVE,DESK_CONTROL_BUTTON,&a.remove,"Remove");desk_ui_add(&a.ui,SOURCE,DESK_CONTROL_BUTTON,&a.source,"Choose bundle");
     desk_ui_add(&a.ui,REVIEW,DESK_CONTROL_BUTTON,&a.review,"Review");desk_ui_add(&a.ui,BACK,DESK_CONTROL_BUTTON,&a.back,"Back");desk_ui_add(&a.ui,CONFIRM,DESK_CONTROL_BUTTON,&a.confirm,"Import");
-    desk_ui_add(&a.ui,LIST,DESK_CONTROL_LIST,&a.list,NULL);desk_ui_add(&a.ui,REPORT,DESK_CONTROL_DOCUMENT,&a.report,NULL);rows();status("Choose a bundle and local name.");
+    desk_ui_add(&a.ui,LIST,DESK_CONTROL_LIST,&a.list,NULL);desk_ui_add(&a.ui,REPORT,DESK_CONTROL_DOCUMENT,&a.report,NULL);rows();status(a.account?"Choose a portable profile bundle.":"Choose a bundle and local name.");
     if(desk_app_open(&a.window,"Profiles",760,560))return 1;
     desk_log("profile-ui: started pid=%llu\n",(unsigned long long)srv_getpid());trace("editing","ready");if(a.diagnostic[0])desk_log("profile-ui: diagnostic checkpoint=%s\n",a.diagnostic);
     while(!a.quit&&!a.window.failed&&!a.window.closed) {
