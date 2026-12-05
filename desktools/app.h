@@ -39,7 +39,7 @@ enum { SETTINGS_WALLPAPER_BUILTINS=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED
        SETTINGS_SLIDESHOW_INTERVAL=SETTINGS_WALLPAPER_MODE_FIRST+DESK_WALLPAPER_MODE_COUNT,
        SETTINGS_SLIDESHOW_INTERVAL_FIRST,
        SETTINGS_SLIDESHOW_TOGGLE=SETTINGS_SLIDESHOW_INTERVAL_FIRST+DESK_WALLPAPER_INTERVAL_COUNT,
-       SETTINGS_MANAGE_USERS };
+       SETTINGS_MANAGE_USERS, SETTINGS_CHANGE_PASSWORD, SETTINGS_IDLE_LOCK };
 enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_USERS, SETTINGS_PAGE_COUNT };
 enum {
     CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
@@ -121,7 +121,8 @@ struct tool {
     int display_pending,display_ready,display_selection_dirty,display_operation;
     struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
-    struct desk_button manage_users;
+    struct desk_button manage_users,change_password,idle_lock;
+    char idle_lock_label[40];
     char settings_user[32];
     struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_layout_picker;
     struct desk_button wallpaper_mode_picker,slideshow_interval,slideshow_toggle;

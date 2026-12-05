@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <srvros/account_store_session.h>
 #include <srvros/desk_paths.h>
 #include "app.h"
 #include <srvros/desktop_apps.h>
@@ -277,7 +278,7 @@ void tool_files_transfer_accept(struct tool *t,const char *folder) {
 }
 static int profile_document_request(struct tool *t,const char *path,int choose) {
     struct srv_profile_session profile;
-    if(!srv_profile_session_from_env(&profile) || !*profile.id)return 0;
+    if(!srv_profile_session_from_env(&profile) || !srv_profile_has_store(&profile))return 0;
     if(desk_app_open_document(&t->window,path,choose))tool_status(t,"The desktop could not accept this file. Try again.");
     return 1;
 }
