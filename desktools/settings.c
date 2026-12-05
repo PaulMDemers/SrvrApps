@@ -1,3 +1,4 @@
+#include <srvros/account_lock.h>
 #include "app.h"
 #include <pwd.h>
 #include <stdio.h>
@@ -443,8 +444,14 @@ static void settings_controls(struct tool *t) {
         desk_ui_add(&t->ui,SETTINGS_DISPLAY_REVERT,DESK_CONTROL_BUTTON,&t->buttons[22],"Revert");
         break;
     case SETTINGS_USERS:
-        if(t->settings_user[0])
-            desk_ui_add(&t->ui,SETTINGS_MANAGE_USERS,DESK_CONTROL_BUTTON,&t->manage_users,"Sign Out to Manage…");
+        if(t->settings_user[0]) {
+            desk_ui_add(&t->ui,SETTINGS_MANAGE_USERS,DESK_CONTROL_BUTTON,&t->manage_users,"Manage Accounts…");
+            const struct passwd *account=getpwuid(geteuid());
+            unsigned minutes=account?srv_account_lock_minutes(account->pw_dir):5;
+            snprintf(t->idle_lock_label,sizeof(t->idle_lock_label),"Lock after %u min",minutes);
+            desk_ui_add(&t->ui,SETTINGS_IDLE_LOCK,DESK_CONTROL_BUTTON,&t->idle_lock,t->idle_lock_label);
+            desk_ui_add(&t->ui,SETTINGS_CHANGE_PASSWORD,DESK_CONTROL_BUTTON,&t->change_password,"Change Password…");
+        }
         break;
     case SETTINGS_PAGE_COUNT:
         break;
@@ -638,7 +645,7 @@ void tool_settings_layout(struct tool *t) {
         [SETTINGS_WALLPAPER]=wallpaper_grid_top(t)+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP)+custom_rows*WALLPAPER_REMOVE_ROW,
         [SETTINGS_GENERAL]=366,
         [SETTINGS_DEVICES]=DEVICES_DISPLAY+218,
-        [SETTINGS_USERS]=124
+        [SETTINGS_USERS]=214
     };
     int old_limit=desk_scrollbar_limit(&t->settings_scroll);
     int at_bottom=old_limit>0 && t->settings_scroll.offset==old_limit;
@@ -653,6 +660,10 @@ void tool_settings_layout(struct tool *t) {
     case SETTINGS_USERS:
         desk_button_configure(&t->manage_users,(struct desk_rect){24,top+80,192,32},
             t->settings_user[0] && visible(t,top+80,32));
+        desk_button_configure(&t->change_password,(struct desk_rect){24,top+122,192,32},
+            t->settings_user[0] && visible(t,top+122,32));
+        desk_button_configure(&t->idle_lock,(struct desk_rect){24,top+164,192,32},
+            t->settings_user[0] && visible(t,top+164,32));
         break;
     case SETTINGS_PAGE_COUNT: break;
     }
@@ -813,6 +824,18 @@ void tool_settings_action(struct tool *t,struct desk_action a) {
     struct desk_preferences value=t->preferences;
     if(activated && a.id==SETTINGS_MANAGE_USERS && t->manage_users.enabled)
         tool_launch(t,DESK_APP_SETTINGS,"--manage-users");
+    else if(activated && a.id==SETTINGS_IDLE_LOCK && t->idle_lock.enabled) {
+        const struct passwd *account=getpwuid(geteuid());
+        if(!account)return;
+        unsigned current=srv_account_lock_minutes(account->pw_dir);
+        unsigned next=current==1?5:current==5?15:current==15?30:1;
+        if(srv_account_save_lock(account->pw_dir,next)) {
+            snprintf(t->idle_lock_label,sizeof(t->idle_lock_label),"Lock after %u min",next);
+            tool_launch(t,DESK_APP_SETTINGS,"--reload-idle-lock");
+        } else tool_status(t,"Could not save the idle lock time.");
+    }
+    else if(activated && a.id==SETTINGS_CHANGE_PASSWORD && t->change_password.enabled)
+        tool_launch(t,DESK_APP_SETTINGS,"--change-password");
     else if(activated && a.id==SETTINGS_WIFI) tool_launch(t,DESK_APP_SETTINGS,"--wifi");
     else if(activated && a.id==SETTINGS_DISPLAY_MODE && t->buttons[18].enabled) {
         unsigned i=0;while(i<t->display.mode_count && (t->display.modes[i].width!=t->display_width || t->display.modes[i].height!=t->display_height)) i++;
