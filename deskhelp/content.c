@@ -266,6 +266,11 @@ static const struct desk_document_block wifi_netgear_replug_trial[]={
  H(5,"3. Reinsert and reconnect"),P(6,"Reinsert the Netgear in the same hub port. Stay in this desktop session. Wait for the Demers2.4 row to reappear after firmware setup, then select it and choose Connect. Wait for Connected. In System > Devices, confirm USB Wi-Fi (0846:9055) shows Driver active."),
  H(7,"4. Verify traffic"),P(8,"Find the gateway in System > Network. Use Network Utility to ping that address and run DNS lookup for example.com. In Terminal, run httpget example.com / and check for HTTP 200 and a response body. The router also records this exchange. Close the network tools once they finish."),
  H(9,"5. Save and return"),P(10,"Choose Disconnect again and wait for Disconnected. Choose SrvrOS > Exit desktop. If a step fails, use Exit desktop to save the available evidence. SrvrOS saves the logs, unmounts the workspace and returns to Ubuntu automatically. No password or photo is needed.")};
+static const struct desk_document_block wifi_adapter_trial[]={
+ H(1,"Choose and connect an adapter"),P(2,"Leave all three adapters on the hub and keep the USB workspace connected. In System > Wi-Fi, open Choose adapter. Pick Edimax USB Wi-Fi, select Demers5, and choose Connect. Wait for Connected."),
+ H(3,"Check data and switch"),P(4,"Run httpget example.com / in Terminal and look for HTTP 200. Close Terminal when it finishes. In System, choose Disconnect and wait for Disconnected. Open Choose adapter, pick Realtek USB Wi-Fi and connect to Demers2.4. Repeat the HTTP check and Disconnect."),
+ H(5,"Try Netgear and return to Edimax"),P(6,"Pick Netgear USB Wi-Fi and connect to Demers2.4. Check HTTP and Disconnect. Pick Edimax again, connect to Demers5, check HTTP, and Disconnect."),
+ H(7,"Save the result"),P(8,"Save a new Text file on the USB workspace with the HTTP result for each connection, then close and reopen it. For a failure, record the adapter and step. Choose SrvrOS > Return to console to save the logs and return to Ubuntu. No passwords or photos are needed.")};
 static const struct desk_document_block wifi_netgear_replug_check[]={
  H(1,"1. Connect the Netgear"),P(2,"Open System > Wi-Fi, select Demers2.4 under Netgear USB Wi-Fi and choose Connect. Wait for Connected. Leave the hub, workspace drive, Edimax and Realtek connected."),
  H(3,"2. Disconnect and reinsert"),P(4,"Choose Disconnect. Wait for Disconnected with Connect disabled. Unplug only the Netgear A6150 from hub port 4. Wait for its Wi-Fi row to disappear and leave it unplugged for at least five seconds total. Reinsert it in the same port."),
@@ -320,6 +325,7 @@ const struct help_topic help_topics[]={
  TOPIC(32,"wifi-netgear-trial","Netgear Demers2.4 trial","Connect · disconnect · reconnect · save",0,wifi_netgear_trial),
  TOPIC(34,"wifi-netgear-replug-trial","Netgear USB reattach trial","Disconnect · reinsert · reconnect · verify traffic",0,wifi_netgear_replug_trial),
  TOPIC(35,"wifi-netgear-replug-check","Netgear reattach and automatic network checks","Reconnect · automated DNS and HTTP · save",0,wifi_netgear_replug_check),
+ TOPIC(36,"wifi-adapter-trial","Switch between USB Wi-Fi adapters","Connect · check traffic · disconnect",0,wifi_adapter_trial),
  TOPIC(28,"wifi-active-remove-trial","Wi-Fi sustained traffic and active removal","Connect · wait for checks · unplug · save",0,wifi_active_remove_trial),
  TOPIC(29,"retina-trial","Retina fractional scaling trial","Scale · pointer · windows · save · reboot",0,retina_trial),
  TOPIC(30,"sound-trial","Sound controls and unplug during playback","Volume · mute · output · active unplug",0,sound_trial),
