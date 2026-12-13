@@ -322,7 +322,7 @@ const struct help_topic help_topics[]={
  TOPIC(13,"clock","Clock","Timer · stopwatch · laps · alerts · notifications",DESK_APP_CLOCK,clock_guide),
  TOPIC(14,"sketch","Sketch","Drawing · brushes · color · BMP copies",DESK_APP_SKETCH,sketch_guide),
  TOPIC(15,"network","Network Utility","Ping · DNS lookup · reports · connectivity",DESK_APP_NETWORK,network_guide),
- TOPIC(23,"presentation-trial","Double-buffered display trial","MacBook Air · motion · display recovery",0,presentation_trial),
+ TOPIC(36,"presentation-trial","Double-buffered display trial","MacBook Air · motion · display recovery",0,presentation_trial),
  TOPIC(17,"laptop-trial","Laptop trial","MacBook Air · physical acceptance · checklist",0,laptop_trial),
  TOPIC(23,"wifi-trial","Wi-Fi discovery trial","Saved scan · selection · unplug · automatic return",0,wifi_trial),
  TOPIC(24,"wifi-managed-trial","Wi-Fi connection trial","Connect · USB workspace · disconnect · return",0,wifi_managed_trial),
