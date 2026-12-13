@@ -205,7 +205,7 @@ static const struct desk_document_block presentation_trial[]={
  H(5,"2. Check small changes"),
  P(6,"Scroll this guide, resize the window and move the pointer along the lower and right edges. Look for stale strips, flickering or missing pixels."),
  H(7,"3. Finish"),
- P(8,"Choose SrvrOS > Return to console. Wait for the original screen to return and the log to save. The Air should restart into Ubuntu automatically."),
+ P(8,"Choose SrvrOS > Return to console. If the pointer stops moving, press Control + Option + Escape. Wait for the original screen to return and the log to save. The Air should restart into Ubuntu automatically."),
  N(9,"Report what you saw. If the desktop stops responding for a minute, photograph the screen before restarting manually.")};
 static const struct desk_document_block laptop_trial[]={
  H(43,"Choose the requested round"),P(44,"For the window and shared-runtime round, choose Topics (Ctrl-L), search Runtime trial, then press Return. That focused checklist covers more than sixteen windows, independent documents, file-picker cancellation, saved evidence and return to Ubuntu. The device checks below are reference instructions; run only the round requested for this boot."),
