@@ -202,6 +202,16 @@ static const struct desk_document_block runtime_trial[]={
  H(14,"6. Finish safely"),
  P(15,"Save edits, then choose SrvrOS > Return to console. In the combined battery/Home profile the workspace remains mounted: type desktop battery to reopen, confirm the documents, then return to console again. Type reboot for the normal flushed and unmounted return to Ubuntu. In a basic trial, wait for USB unmounted=yes before typing reboot. Do not use Ctrl-Alt-Escape unless the desktop is stuck; it can abandon unsaved edits."),
  N(16,"If a failure halts the system, photograph it before restarting manually. Tell us which checks you completed, whether input stayed smooth during saves, and whether return to Ubuntu was normal. This round does not require audio, network cable or AC power changes.")};
+static const struct desk_document_block presentation_trial[]={
+ T(1,"Double-buffered display trial"),
+ P(2,"Leave AC power and the SrvrOS USB drive connected. The desktop stays open until you exit."),
+ H(3,"1. Check motion"),
+ P(4,"Drag this window across the screen several times. Watch the vertical edges for horizontal splits. Stop moving and look for trails or an older image flashing back."),
+ H(5,"2. Check small changes"),
+ P(6,"Scroll this guide, resize the window and move the pointer along the lower and right edges. Look for stale strips, flickering or missing pixels."),
+ H(7,"3. Finish"),
+ P(8,"Choose SrvrOS > Return to console. If the pointer stops moving, press Control + Option + Escape. Wait for the original screen to return and the log to save. The Air should restart into Ubuntu automatically."),
+ N(9,"Report what you saw. If the desktop stops responding for a minute, photograph the screen before restarting manually.")};
 static const struct desk_document_block laptop_trial[]={
  H(43,"Choose the requested round"),P(44,"For the window and shared-runtime round, choose Topics (Ctrl-L), search Runtime trial, then press Return. That focused checklist covers more than sixteen windows, independent documents, file-picker cancellation, saved evidence and return to Ubuntu. The device checks below are reference instructions; run only the round requested for this boot."),
  T(1,"Laptop desktop trial"),
@@ -312,6 +322,7 @@ const struct help_topic help_topics[]={
  TOPIC(13,"clock","Clock","Timer · stopwatch · laps · alerts · notifications",DESK_APP_CLOCK,clock_guide),
  TOPIC(14,"sketch","Sketch","Drawing · brushes · color · BMP copies",DESK_APP_SKETCH,sketch_guide),
  TOPIC(15,"network","Network Utility","Ping · DNS lookup · reports · connectivity",DESK_APP_NETWORK,network_guide),
+ TOPIC(36,"presentation-trial","Double-buffered display trial","MacBook Air · motion · display recovery",0,presentation_trial),
  TOPIC(17,"laptop-trial","Laptop trial","MacBook Air · physical acceptance · checklist",0,laptop_trial),
  TOPIC(23,"wifi-trial","Wi-Fi discovery trial","Saved scan · selection · unplug · automatic return",0,wifi_trial),
  TOPIC(24,"wifi-managed-trial","Wi-Fi connection trial","Connect · USB workspace · disconnect · return",0,wifi_managed_trial),
