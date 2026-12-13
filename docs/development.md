@@ -1,0 +1,58 @@
+# Developing SrvrApps
+
+SrvrApps supplies native applications to [SrvrOS](https://github.com/PaulMDemers/SrvrOS).
+The OS owns the compiler, SDK, application runtime, image assembly and guest tests.
+Start with a recursive SrvrOS checkout, even when the change only touches an app.
+
+```sh
+git clone --recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
+cd SrvrOS
+git submodule status --recursive
+git -C userspace/apps switch -c codex/my-app-change
+make check-host
+```
+
+Run the commands below from the SrvrOS root. Edit app code under
+`userspace/apps`. If you already have a standalone SrvrApps branch, fetch its
+commit into the app submodule and select it on a matching SrvrOS branch.
+Read the OS pin with `git ls-tree HEAD userspace/apps userspace/widgets` and the
+packet version in `shared/include/srvros/desktop_protocol.h`. Record the actual
+revisions used for validation. Follow the OS guide for
+[Apple Silicon builds](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/macos-development.md).
+
+## Choose the checks
+
+| Area | Focused host targets from SrvrOS |
+| --- | --- |
+| Files and the shared file worker | `make test-files test-file-service` |
+| Settings and preferences | `make test-settings test-preferences` |
+| System and Network Utility | `make test-system test-network-app` |
+| Preview, Sketch and Help | `make test-preview-app test-sketch-app test-help-app` |
+| Clock, Calculator and Find Files | `make test-clock-app test-calculator-app test-file-search` |
+| Desktop runtime or several apps | `make test-desktop` |
+
+```sh
+tools/host-env.sh make -j2 all
+tools/host-env.sh python3 tools/desktop_apps_smoke.py
+```
+
+Use the matching app or feature smoke in [the OS test guide](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/testing.md)
+when a more specific workflow is available. App directories and guest executable
+names can differ. Inspect the OS application catalog and Makefile to find the
+exact executable. For example, Files, Text and Settings are roles in
+`/fat/bin/desktools`. Keep guest evidence in the OS checkout's ignored
+`build/review/` directory.
+
+## Decide where the change belongs
+
+- Put application behavior and its UI in SrvrApps. Use the existing model,
+  control and action handler for menu, keyboard and pointer events.
+- Put reusable controls and drawing in [SrvrUI](https://github.com/PaulMDemers/SrvrUI).
+  Put transport, shared desktop runtime and OS policy in SrvrOS.
+- Use the [application lifecycle contract](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/desktop-application-lifecycle.md)
+  for owned dialogs, Quit, and accepted background jobs. For layout changes,
+  exercise keyboard focus, pointer cancellation and the 280 × 240 minimum
+  client size alongside the normal window.
+- Commit and publish the app revision before proposing its OS pin. Include
+  paired OS or toolkit changes in the review and list the checks run on the
+  exact revision set.

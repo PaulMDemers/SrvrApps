@@ -1,0 +1,1 @@
+Sketch is ready. Choose Pen, Line, Box, or Pan. Ctrl-K opens colors and Ctrl-S saves a BMP copy.

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.clock",
+  "name": "Clock",
+  "version": "1.0.0",
+  "entry": "bin/clock",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

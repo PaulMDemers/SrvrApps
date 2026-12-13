@@ -12,17 +12,70 @@
 #include <srvros/desk_clipboard.h>
 #include <srvros/desk_file_job.h>
 #include <srvros/desk_preferences.h>
+#include <srvros/desktop_apps.h>
+#include <srvros/desktop_wallpaper.h>
+#include <srvros/desk_image_job.h>
 #include <srvros/sys.h>
 #include <srvros/audio_abi.h>
-enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO };
+#include <srvros/app_bundle.h>
+#include "calculator.h"
+enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO,TOOL_SHOW_CONTENTS };
 #define TOOL_OPEN_WITH_CHOICE_BASE 1100u
-enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP };
+#define TOOL_SET_WALLPAPER 1130u
+enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT };
 enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTNESS,SETTINGS_DISABLE_WHILE_TYPING,SETTINGS_TAP_CLICK,SETTINGS_TWO_FINGER_TAP,SETTINGS_AUDIO_VOLUME,SETTINGS_AUDIO_SPEAKERS,SETTINGS_AUDIO_HEADPHONES,SETTINGS_AUDIO_TEST,SETTINGS_AUDIO_STOP };
-enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT };
+enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
+enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
 enum { SETTINGS_ACCENT_BLUE=400,SETTINGS_ACCENT_GRAPHITE,SETTINGS_ACCENT_TEAL,SETTINGS_GLASS_SOLID,SETTINGS_GLASS_SUBTLE,SETTINGS_GLASS_CLEAR,SETTINGS_STYLE_SILVER,SETTINGS_STYLE_AERO,SETTINGS_STYLE_AQUA };
-enum { CALC_EVALUATE=70,CALC_CLEAR,CALC_USE,CALC_COPY,CALC_HISTORY,CALC_KEY_FIRST=300 };
+enum { SETTINGS_TABS=420, SETTINGS_WALLPAPER_FIRST };
+enum { SETTINGS_WALLPAPER_BUILTINS=DESK_WALLPAPER_COUNT+DESK_WALLPAPER_GENERATED_COUNT,
+       SETTINGS_WALLPAPER_COUNT=SETTINGS_WALLPAPER_BUILTINS+DESK_WALLPAPER_CUSTOM_COUNT,
+       SETTINGS_WALLPAPER_ADD=SETTINGS_WALLPAPER_FIRST+SETTINGS_WALLPAPER_COUNT,
+       SETTINGS_WALLPAPER_REMOVE_FIRST,
+       SETTINGS_WALLPAPER_LAYOUT=SETTINGS_WALLPAPER_REMOVE_FIRST+DESK_WALLPAPER_CUSTOM_COUNT,
+       SETTINGS_WALLPAPER_LAYOUT_FIRST,
+       SETTINGS_WALLPAPER_MODE=SETTINGS_WALLPAPER_LAYOUT_FIRST+DESK_WALLPAPER_LAYOUT_COUNT,
+       SETTINGS_WALLPAPER_MODE_FIRST,
+       SETTINGS_SLIDESHOW_INTERVAL=SETTINGS_WALLPAPER_MODE_FIRST+DESK_WALLPAPER_MODE_COUNT,
+       SETTINGS_SLIDESHOW_INTERVAL_FIRST,
+       SETTINGS_SLIDESHOW_TOGGLE=SETTINGS_SLIDESHOW_INTERVAL_FIRST+DESK_WALLPAPER_INTERVAL_COUNT,
+       SETTINGS_MANAGE_USERS, SETTINGS_CHANGE_PASSWORD, SETTINGS_IDLE_LOCK };
+enum settings_page { SETTINGS_APPEARANCE, SETTINGS_WALLPAPER, SETTINGS_GENERAL, SETTINGS_DEVICES, SETTINGS_USERS, SETTINGS_PAGE_COUNT };
+enum {
+    CALC_EVALUATE=70, CALC_CLEAR, CALC_USE, CALC_COPY, CALC_HISTORY,
+    CALC_KEY_FIRST=300, CALC_AUX_FIRST=350,
+    CALC_TABS=600, CALC_PANEL_BUTTON, CALC_CHOICE, CALC_CLEAR_HISTORY,
+    CALC_FOR_BASIC, CALC_FOR_SCIENTIFIC, CALC_FOR_PROGRAMMER, CALC_FOR_CONVERT,
+    CALC_TOOLS, CALC_PERCENT, CALC_SQUARE, CALC_SQRT, CALC_RECIPROCAL,
+    CALC_MEM_CLEAR, CALC_MEM_RECALL, CALC_MEM_STORE, CALC_MEM_ADD, CALC_MEM_SUBTRACT,
+    CALC_ANGLE, CALC_FUNCTIONS, CALC_BASE, CALC_WIDTH, CALC_SIGN, CALC_OPERATORS, CALC_BITS,
+    CALC_PREVIOUS_BYTE, CALC_NEXT_BYTE, CALC_CATEGORY, CALC_FROM, CALC_TO, CALC_SWAP,
+    CALC_HEX_FIRST=650, CALC_BIT_FIRST=670
+};
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
+#define CALC_RESULT_BYTES 72
+#define CALC_AUX_LIMIT 11
+#define CALC_CHOICE_LIMIT 24
+struct calc_settings {
+    enum calc_mode mode;
+    int degrees;
+    struct calc_program_options program;
+    struct calc_conversion conversion;
+};
+struct calc_value { double real; uint64_t integer; int valid; };
+struct calc_entry {
+    uint64_t id;
+    struct calc_settings settings;
+    struct calc_value value;
+    char expression[CALC_EXPRESSION_BYTES], result[CALC_RESULT_BYTES];
+};
+struct calc_draft {
+    struct calc_value value;
+    char expression[CALC_EXPRESSION_BYTES];
+    int just_evaluated;
+};
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
 #define TOOL_HISTORY 24
 struct tool_location { char path[DESK_FILE_PATH];uint64_t selected;int scroll; };
@@ -51,8 +104,11 @@ struct tool {
     char chooser_details[DESK_FILE_ENTRIES][32];
     int picker_mode,dialog_separate,quit_application,close_canceled;
     struct desk_button buttons[32];
+    int sdxc_state,sdxc_open_pending;
+    uint64_t sdxc_poll_tick;
     struct desk_check checks[22];
-    struct desk_slider pointer_speed,brightness,audio_volume;
+    struct desk_check cursor_icons[DESK_CURSOR_ICON_COUNT];
+    struct desk_slider pointer_speed,cursor_scale,brightness,audio_volume;
     struct srv_audio_status audio;
     uint64_t audio_serial,audio_at;
     int audio_pending,audio_requested,audio_wanted_volume;
@@ -63,7 +119,29 @@ struct tool {
     uint32_t display_width,display_height,display_scale;
     uint64_t display_serial,display_at,display_token;
     int display_pending,display_ready,display_selection_dirty,display_operation;
+    struct desk_tabs settings_tabs;
     struct desk_scrollbar settings_scroll;
+    struct desk_button manage_users,change_password,idle_lock;
+    char idle_lock_label[40];
+    char settings_user[32];
+    struct desk_button wallpapers[SETTINGS_WALLPAPER_COUNT],wallpaper_add,wallpaper_layout_picker;
+    struct desk_button wallpaper_mode_picker,slideshow_interval,slideshow_toggle;
+    struct desk_button wallpaper_remove[DESK_WALLPAPER_CUSTOM_COUNT];
+    char wallpaper_add_label[20],wallpaper_layout_label[32],wallpaper_mode_label[32];
+    char slideshow_interval_label[32],slideshow_toggle_label[24];
+    unsigned wallpaper_editor;
+    int wallpaper_import_apply;
+    struct desk_image_job wallpaper_job;
+    struct wallpaper_thumbnail {
+        uint32_t *pixels;
+        unsigned width,height;
+        struct desk_wallpaper_file file;
+    } wallpaper_images[SETTINGS_WALLPAPER_COUNT];
+    unsigned wallpaper_scan,wallpaper_thumbnail_card;
+    uint64_t wallpaper_remove_serial,wallpaper_remove_deadline;
+    char wallpaper_import_path[DESK_IMAGE_PATH];
+    enum settings_page settings_page;
+    int settings_offsets[SETTINGS_PAGE_COUNT];
     struct desk_preferences preferences;
     unsigned preferences_status,appearance_pending;
     uint64_t appearance_at;
@@ -76,10 +154,22 @@ struct tool {
     char path_store[2][DESK_FILE_PATH],body_store[2][DESK_FILE_BYTES+1],name_store[2][128];
     struct desk_table table,calc_history;
     struct desk_table_row calc_rows[CALC_HISTORY_LIMIT];
-    char calc_expressions[CALC_HISTORY_LIMIT][CALC_EXPRESSION_BYTES],calc_results[CALC_HISTORY_LIMIT][64],calc_result[64];
-    uint64_t calc_ids[CALC_HISTORY_LIMIT],calc_next_id;
-    int calc_count,calc_valid,calc_just_evaluated;
+    struct calc_entry calc_entries[CALC_HISTORY_LIMIT];
+    struct calc_draft calc_drafts[3];
+    struct calc_settings calc_settings;
+    struct calc_value calc_value;
+    char calc_result[CALC_RESULT_BYTES];
+    uint64_t calc_next_id;
+    double calc_memory;
+    int calc_count,calc_just_evaluated,calc_memory_valid;
+    unsigned calc_panel,calc_byte;
     struct desk_rect calc_keys;
+    struct desk_tabs calc_tabs;
+    struct desk_button calc_panel_button,calc_aux[CALC_AUX_LIMIT];
+    char calc_panel_label[16],calc_aux_labels[CALC_AUX_LIMIT][24];
+    unsigned calc_aux_actions[CALC_AUX_LIMIT];
+    struct desk_list calc_choices;
+    struct desk_list_item calc_items[CALC_CHOICE_LIMIT];
 
     struct srv_process_info processes[DESK_TABLE_MAX_ROWS];
     struct desk_table_row table_rows[DESK_TABLE_MAX_ROWS];
@@ -92,6 +182,12 @@ struct tool {
     char network_labels[SRV_NET_ADAPTER_MAX*4][32];
     char network_values[16+SRV_NET_ADAPTER_MAX*4][80];
     int network_valid;
+    struct desk_table wifi_table;
+    struct srv_wifi_snapshot wifi;
+    struct desk_table_row wifi_rows[SRV_WIFI_ROWS];
+    char wifi_values[SRV_WIFI_ROWS][3][40];
+    char wifi_notice[160];
+    int wifi_valid, settings_wifi;
     struct desk_table device_table;
     struct desk_table_row device_rows[160];
     char device_values[160][4][64];
@@ -131,6 +227,11 @@ void tool_calculator_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_calculator_action(struct tool *tool,struct desk_action action);
 int tool_calculator_key(struct tool *tool,const struct srv_key_event *key);
 void tool_battery_capture_tick(struct tool *tool);
+void tool_wifi_init(struct tool *tool);
+void tool_wifi_layout(struct tool *tool);
+void tool_wifi_refresh(struct tool *tool);
+void tool_wifi_draw(struct tool *tool,struct desk_canvas *canvas);
+void tool_wifi_action(struct tool *tool,struct desk_action action);
 void tool_system_init(struct tool *tool);
 void tool_system_layout(struct tool *tool);
 void tool_system_refresh(struct tool *tool,int force);
@@ -147,6 +248,9 @@ void tool_settings_action(struct tool *tool,struct desk_action action);
 void tool_settings_receive(struct tool *tool,const struct desk_packet *packet);
 int tool_settings_pointer(struct tool *tool,struct desk_widget_event event);
 void tool_settings_scroll(struct tool *tool,int delta);
+void tool_settings_import_wallpaper(struct tool *tool,const char *path,int apply);
+void tool_settings_wallpaper_result(struct tool *tool,const struct desk_packet *packet);
+void tool_settings_close(struct tool *tool);
 void tool_clipboard_action(struct tool *tool,struct desk_action action);
 void tool_clipboard_result(struct tool *tool,int result);
 int tool_listing_decode(struct tool *tool);
@@ -171,6 +275,11 @@ static inline int tool_files_open_with_enabled(const struct tool *t) {
     int i=t->table.body.selected;
     return !t->job.busy && !t->modal && !t->prompt_mode && !t->picker_mode && !t->info_mode &&
         i>=0 && i<t->file_count && !t->entries[i].directory;
+}
+static inline int tool_files_wallpaper_enabled(const struct tool *t) {
+    int index=t->table.body.selected;
+    return index>=0 && index<t->file_count && !t->entries[index].directory &&
+        desk_application_document_rank(DESK_APP_PREVIEW,t->entries[index].name);
 }
 void tool_status(struct tool *tool,const char *message);
 int tool_modified(const struct tool *tool);
@@ -204,6 +313,7 @@ void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_files_init(struct tool *tool,const char *path);
+void tool_files_sdxc_tick(struct tool *tool);
 void tool_files_action(struct tool *tool,struct desk_action action);
 void tool_files_finish(struct tool *tool,int result);
 void tool_launch(struct tool *tool,int application,const char *path);

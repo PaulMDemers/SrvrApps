@@ -1,3 +1,4 @@
+#include <srvros/app_bundle.h>
 #include <srvros/desk_theme_preferences.h>
 #include "content.h"
 #include <srvros/desk_app.h>
@@ -189,7 +190,7 @@ static void initialize(void) {
 int main(int argc,char **argv) {
     initialize();
     if(desk_app_open(&app.window,"Help",760,540)) return 1;
-    visit(help_topic_alias(argc>2?argv[2]:NULL)->id);
+    visit(help_topic_alias(srv_bundle_launch_argument(argc,argv,"help"))->id);
     desk_log("deskhelp: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {
         if(desk_clipboard_tick(&app.clipboard,srv_ticks())<0) clipboard_finish(-1);

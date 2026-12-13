@@ -87,6 +87,10 @@ void tool_menu_refresh(struct tool *t) {
         } else append(items,&count,MENU_NEW_WINDOW,"New window",NULL,blocked);
         if(t->role==DESK_APP_FILES) {
             append(items,&count,TOOL_OPEN,"Open selected item","Enter",busy|(t->table.body.selected<0?DESK_MENU_DISABLED:0));
+            int index=t->table.body.selected;
+            if(index>=0 && index<t->file_count && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
+                append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,busy);
+            if(tool_files_wallpaper_enabled(t)) append(items,&count,TOOL_SET_WALLPAPER,"Set as Wallpaper",NULL,busy);
             struct desk_command open_commands[7];files_commands(t,open_commands);
             desk_command_menu(&open_commands[3],&items[count++]);
             desk_command_menu(&open_commands[4],&items[count++]);desk_command_menu(&open_commands[5],&items[count++]);
@@ -141,8 +145,16 @@ void tool_menu_refresh(struct tool *t) {
     } else if(t->role==DESK_APP_CALCULATOR) {
         append(items,&count,0,"Calculate",NULL,DESK_MENU_HEADING);
         append(items,&count,CALC_EVALUATE,"Evaluate","Enter",blocked);append(items,&count,CALC_CLEAR,"Clear",NULL,blocked);
-        append(items,&count,CALC_USE,"Use result",NULL,blocked|(!t->calc_valid?DESK_MENU_DISABLED:0));
-        append(items,&count,CALC_COPY,"Copy result",NULL,blocked|(!t->calc_valid || t->clip.mode?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_USE,"Use result",NULL,blocked|(!t->calc_value.valid?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_COPY,"Copy result",NULL,blocked|(!t->calc_value.valid || t->clip.mode?DESK_MENU_DISABLED:0));
+        append(items,&count,CALC_PANEL_BUTTON,t->calc_panel?"Back to calculation":"Show history","Ctrl-H",blocked);
+        append(items,&count,CALC_CLEAR_HISTORY,"Clear history",NULL,blocked|(!t->calc_count?DESK_MENU_DISABLED:0));
+        const char *modes[]={"Basic","Scientific","Programmer","Convert"};
+        const char *shortcuts[]={"Ctrl-1","Ctrl-2","Ctrl-3","Ctrl-4"};
+        append(items,&count,0,"Mode",NULL,DESK_MENU_HEADING);
+        for(unsigned i=0;i<CALC_MODE_COUNT;i++)
+            append(items,&count,CALC_FOR_BASIC+i,modes[i],shortcuts[i],blocked|
+                (i==(unsigned)t->calc_settings.mode?DESK_MENU_CHECKED:0));
     } else if(t->role==DESK_APP_SYSTEM) {
         append(items,&count,0,"View",NULL,DESK_MENU_HEADING);
         append(items,&count,SYSTEM_PAUSE,t->system_paused?"Resume updates":"Pause updates",NULL,blocked);
@@ -153,6 +165,7 @@ void tool_menu_refresh(struct tool *t) {
         append(items,&count,SYSTEM_NETWORK,"Network",NULL,blocked|(desk_tabs_selected(&t->system_tabs)==SYSTEM_NETWORK?DESK_MENU_CHECKED:0));
         append(items,&count,SYSTEM_DEVICES,"Devices",NULL,blocked|(desk_tabs_selected(&t->system_tabs)==SYSTEM_DEVICES?DESK_MENU_CHECKED:0));
         append(items,&count,SYSTEM_SENSORS,"Sensors",NULL,blocked|(desk_tabs_selected(&t->system_tabs)==SYSTEM_SENSORS?DESK_MENU_CHECKED:0));
+        append(items,&count,SYSTEM_WIFI,"Wi-Fi",NULL,blocked|(desk_tabs_selected(&t->system_tabs)==SYSTEM_WIFI?DESK_MENU_CHECKED:0));
     } else if(t->role==DESK_APP_SETTINGS) {
         append(items,&count,0,"View",NULL,DESK_MENU_HEADING);
         append(items,&count,MENU_STANDARD,"Standard text",NULL,blocked|(t->body_size==16?DESK_MENU_CHECKED:0));
@@ -222,7 +235,10 @@ void tool_context_open(struct tool *t,int x,int y,int keyboard) {
         int index=t->table.body.selected,selected=index>=0 && index<t->file_count;
         unsigned disabled=selected?0:DESK_MENU_DISABLED;
         append(items,&count,TOOL_OPEN,"Open","Enter",disabled);
+        if(selected && t->entries[index].directory && srv_bundle_named(t->entries[index].name))
+            append(items,&count,TOOL_SHOW_CONTENTS,"Show Contents",NULL,0);
         append(items,&count,TOOL_OPEN_WITH,"Open With…","Ctrl-Shift-O",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
+        if(tool_files_wallpaper_enabled(t)) append(items,&count,TOOL_SET_WALLPAPER,"Set as Wallpaper",NULL,0);
         append(items,&count,TOOL_COPY_TO,"Copy to…","Ctrl-Shift-C",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_MOVE_TO,"Move to…","Ctrl-Shift-M",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_INFO,"Information…","Ctrl-I",disabled);

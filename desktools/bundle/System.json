@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.system",
+  "name": "System",
+  "version": "1.0.0",
+  "entry": "bin/system",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

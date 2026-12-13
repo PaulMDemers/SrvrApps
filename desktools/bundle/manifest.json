@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "srvros.text",
+  "name": "Text",
+  "version": "1.0.0",
+  "entry": "bin/text",
+  "platform": "x86_64-srvros",
+  "sdk": 1,
+  "documents": ["txt", "md", "log"]
+}

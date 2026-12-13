@@ -1,3 +1,4 @@
+#include <srvros/app_bundle.h>
 #include <srvros/desk_theme_preferences.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_app.h>
@@ -247,7 +248,7 @@ static void close_job(void) {
     while(app.job.retiring_pid) { desk_command_job_poll(&app.job,app.now);if(app.job.retiring_pid) srv_sleep_ticks(1); }
 }
 int main(int argc,char **argv) {
-    initialize(argc>2?argv[2]:NULL);if(desk_app_open(&app.window,"Find Files",760,500)) return 1;desk_log("deskfind: starting\n");
+    initialize(srv_bundle_launch_argument(argc,argv,"find"));if(desk_app_open(&app.window,"Find Files",760,500)) return 1;desk_log("deskfind: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {
         long now=srv_monotonic_us();app.now=now<0?(uint64_t)srv_ticks()*10000:(uint64_t)now;poll_job();
         if(desk_clipboard_tick(&app.clipboard,srv_ticks())<0) clipboard_finish(-1);

@@ -1,3 +1,4 @@
+#include <srvros/app_bundle.h>
 #include <srvros/desk_theme_preferences.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_app.h>
@@ -307,7 +308,10 @@ static int terminal_event(void *context,struct desk_app *window,struct desk_pack
     return app.quit?1:0;
 }
 int main(int argc,char **argv) {
-    network_trial=argc==3 && !strcmp(argv[1],"terminal") && !strcmp(argv[2],"network-trial");
+    const char *argument=srv_bundle_launch_argument(argc,argv,"terminal");
+    int bundled=argc==2 && !strcmp(srv_bundle_entry_name(argv[0]),"terminal");
+    network_trial=argument && (bundled || (argc==3 && !strcmp(argv[1],"terminal"))) &&
+        !strcmp(argument,"network-trial");
     app.master=-1;
     if(desk_terminal_init(&app.screen,app.lines,576,app.alternate,80,1)) return 1;
     desk_terminal_view_init(&app.view,&app.screen);desk_ui_init(&app.toolbar);desk_dialog_init(&app.dialog);

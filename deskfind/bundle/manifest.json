@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "srvros.find",
+  "name": "Find Files",
+  "version": "1.0.0",
+  "entry": "bin/find",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}
