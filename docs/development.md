@@ -43,6 +43,13 @@ exact executable. For example, Files, Text and Settings are roles in
 `/fat/bin/desktools`. Keep guest evidence in the OS checkout's ignored
 `build/review/` directory.
 
+To test removable drives, run `python3 tools/usb_hotplug_smoke.py --desktop`
+from a built SrvrOS checkout with the matching USB volume syscall. It opens
+Files, inserts a temporary exFAT drive, creates a folder, ejects and reconnects
+the drive. Check `build/review/usb-hotplug/reopened.png` for the folder.
+Use the insertion generation from the displayed row when requesting eject.
+A table slot alone can already belong to another drive.
+
 ## Decide where the change belongs
 
 - Put application behavior and its UI in SrvrApps. Use the existing model,
