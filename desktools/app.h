@@ -16,6 +16,7 @@
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desk_image_job.h>
 #include <srvros/sys.h>
+#include <srvros/usb_volume.h>
 #include <srvros/audio_abi.h>
 #include <srvros/app_bundle.h>
 #include "calculator.h"
@@ -52,7 +53,7 @@ enum {
     CALC_PREVIOUS_BYTE, CALC_NEXT_BYTE, CALC_CATEGORY, CALC_FROM, CALC_TO, CALC_SWAP,
     CALC_HEX_FIRST=650, CALC_BIT_FIRST=670
 };
-enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT };
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT, TOOL_USB_OPEN, TOOL_USB_EJECT, TOOL_USB_NEXT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
 #define CALC_RESULT_BYTES 72
@@ -106,6 +107,9 @@ struct tool {
     struct desk_button buttons[32];
     int sdxc_state,sdxc_open_pending;
     uint64_t sdxc_poll_tick;
+    long usb_volumes[SRV_USB_VOLUMES];
+    unsigned usb_index,usb_count;
+    char usb_label[32];
     struct desk_check checks[22];
     struct desk_check cursor_icons[DESK_CURSOR_ICON_COUNT];
     struct desk_slider pointer_speed,cursor_scale,brightness,audio_volume;
@@ -313,7 +317,7 @@ void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_files_init(struct tool *tool,const char *path);
-void tool_files_sdxc_tick(struct tool *tool);
+void tool_files_media_tick(struct tool *tool);
 void tool_files_action(struct tool *tool,struct desk_action action);
 void tool_files_finish(struct tool *tool,int result);
 void tool_launch(struct tool *tool,int application,const char *path);
