@@ -203,8 +203,8 @@ struct tool {
     uint64_t battery_refresh_tick;
     char battery_notice[96];
     struct desk_table sensor_table;
-    struct desk_table_row sensor_rows[9];
-    char sensor_values[9][64];
+    struct desk_table_row sensor_rows[10];
+    char sensor_values[10][64];
     struct srv_thermal_status thermal;
     int thermal_valid,thermal_fresh,smc_fresh;
     int process_count,system_paused,system_memory_valid;
