@@ -88,10 +88,66 @@ static bool files_on_sdxc(const struct tool *t) {
         (!t->saved_path[length] || t->saved_path[length]=='/');
 }
 
-void tool_files_sdxc_tick(struct tool *t) {
+static int usb_browsable(unsigned state) {
+    return state==SRV_USB_RW || state==SRV_USB_RO || state==SRV_USB_BUSY || state==SRV_USB_ERROR;
+}
+static void usb_select(struct tool *t,unsigned index) {
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++) {
+        unsigned slot=(i+index)%SRV_USB_VOLUMES;
+        if(!t->usb_volumes[slot]) continue;
+        t->usb_index=slot;
+        long v=t->usb_volumes[slot];
+        unsigned state=SRV_USB_STATE(v);
+        const char *label=state==SRV_USB_SAFE?"Safe to remove":state==SRV_USB_BUSY?"Drive in use":
+            state==SRV_USB_EJECTING?"Ejecting…":state==SRV_USB_ERROR?"Eject failed":
+            state==SRV_USB_UNSUPPORTED?"Unsupported":NULL;
+        if(label)snprintf(t->usb_label,sizeof(t->usb_label),"%s",label);
+        else snprintf(t->usb_label,sizeof(t->usb_label),"USB %u%s",SRV_USB_GENERATION(v),
+                      state==SRV_USB_RO?" (read only)":"");
+        break;
+    }
+    tool_layout(t);
+    t->window.dirty=1;
+}
+
+static void usb_tick(struct tool *t) {
+    int changed=0;
+    t->usb_count=0;
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++) {
+        long value=srv_usb_volume(i,0);
+        if(value<0)value=0;
+        if(value!=t->usb_volumes[i]) {
+            t->usb_volumes[i]=value;
+            desk_log("desktools: usb slot=%u generation=%u state=%u\n",i,SRV_USB_GENERATION(value),SRV_USB_STATE(value));
+            changed=1;
+        }
+        if(value)t->usb_count++;
+    }
+    if(changed)usb_select(t,t->usb_index);
+}
+
+static int usb_departed(const struct tool *t) {
+    if(strncmp(t->saved_path,"/usb",4))return 0;
+    const char *s=t->saved_path+4;
+    if(*s<'1' || *s>'9')return 0;
+    uint64_t n=0;
+    while(*s>='0' && *s<='9') {
+        n=n*10+(*s++-'0');
+        if(n>UINT32_MAX)return 0;
+    }
+    if(*s && *s!='/')return 0;
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++) {
+        long v=t->usb_volumes[i];
+        if(SRV_USB_GENERATION(v)==n && SRV_USB_STATE(v)!=SRV_USB_SAFE)return 0;
+    }
+    return 1;
+}
+
+void tool_files_media_tick(struct tool *t) {
     uint64_t now=srv_ticks();
     if(now-t->sdxc_poll_tick<10) return;
     t->sdxc_poll_tick=now;
+    usb_tick(t);
     long status=srv_sdxc_control(SRV_SDXC_STATUS);
     int state=status>SRV_SDXC_UNAVAILABLE && status<=SRV_SDXC_REMOVED ? (int)status : SRV_SDXC_UNAVAILABLE;
     if(state!=t->sdxc_state) {
@@ -100,6 +156,7 @@ void tool_files_sdxc_tick(struct tool *t) {
         t->window.dirty=1;
     }
     if(t->job.busy || t->closing || t->picker_mode || t->modal || t->prompt_mode || t->info_mode) return;
+    if(usb_departed(t)) { list_directory(t,desk_home());return; }
     if(t->sdxc_open_pending && state!=SRV_SDXC_MOUNTING) {
         t->sdxc_open_pending=0;
         if(state==SRV_SDXC_MOUNTED) list_directory(t,SRV_SDXC_PATH);
@@ -144,6 +201,16 @@ void tool_files_layout(struct tool *t) {
     desk_button_configure(&t->buttons[14],open?eject:(struct desk_rect){0},!busy && open);
     desk_edit_configure(&t->path,(struct desk_rect){16,56,w-32,34},&desk_font_16,!busy);
     int table_top=sdxc && !sidebar?142:102;
+    unsigned usb=SRV_USB_STATE(t->usb_volumes[t->usb_index]);
+    int visible=t->usb_count>0,more=t->usb_count>1;
+    int width=w-left-16-92-(more?76:0);
+    if(width>204)width=204;
+    desk_button_configure(&t->buttons[15],visible?(struct desk_rect){left,table_top,width,28}:(struct desk_rect){0},
+        visible && !busy && usb_browsable(usb));
+    desk_button_configure(&t->buttons[16],visible?(struct desk_rect){left+width+8,table_top,84,28}:(struct desk_rect){0},
+        visible && !busy && usb_browsable(usb));
+    desk_button_configure(&t->buttons[17],more?(struct desk_rect){left+width+100,table_top,68,28}:(struct desk_rect){0},more && !busy);
+    if(visible)table_top+=36;
     desk_table_configure(&t->table,(struct desk_rect){left,table_top,w-left-16,h-88-table_top},!busy);
     desk_edit_configure(&t->name,(struct desk_rect){left,h-76,w-left-140,34},&desk_font_16,!busy);
     desk_button_configure(&t->buttons[3],(struct desk_rect){w-132,h-73,116,28},!busy);
@@ -179,6 +246,9 @@ void tool_files_init(struct tool *t,const char *path) {
     desk_ui_add(&t->ui,TOOL_SD_MOUNT,DESK_CONTROL_BUTTON,&t->buttons[12],"Mount SD");
     desk_ui_add(&t->ui,TOOL_SD_OPEN,DESK_CONTROL_BUTTON,&t->buttons[13],"Open SD");
     desk_ui_add(&t->ui,TOOL_SD_EJECT,DESK_CONTROL_BUTTON,&t->buttons[14],"Eject SD");
+    desk_ui_add(&t->ui,TOOL_USB_OPEN,DESK_CONTROL_BUTTON,&t->buttons[15],t->usb_label);
+    desk_ui_add(&t->ui,TOOL_USB_EJECT,DESK_CONTROL_BUTTON,&t->buttons[16],"Eject");
+    desk_ui_add(&t->ui,TOOL_USB_NEXT,DESK_CONTROL_BUTTON,&t->buttons[17],"Next");
     desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
     desk_ui_add(&t->ui,TOOL_LIST,DESK_CONTROL_TABLE,&t->table,NULL);
     desk_ui_add(&t->ui,TOOL_NAME,DESK_CONTROL_EDIT,&t->name,NULL);
@@ -186,7 +256,7 @@ void tool_files_init(struct tool *t,const char *path) {
     desk_text_buffer_set(&t->path_text,path && path[0]?path:desk_home(),strlen(path && path[0]?path:desk_home()));
     desk_text_buffer_set(&t->name_text,"New folder",10);
     t->sdxc_poll_tick=srv_ticks()-10;
-    tool_files_sdxc_tick(t);
+    tool_files_media_tick(t);
     list_directory(t,t->path_text.data);
 }
 static int child_path(struct tool *t,const char *name,char path[DESK_FILE_PATH]) {
@@ -325,6 +395,17 @@ void tool_files_action(struct tool *t,struct desk_action a) {
     }
     if(a.id==TOOL_PATH && (a.flags&DESK_EDIT_SUBMIT)) { list_directory(t,t->path_text.data);return; }
     if(!(a.flags&DESK_WIDGET_ACTIVATED) && !(a.id==TOOL_NAME && (a.flags&DESK_EDIT_SUBMIT))) return;
+    if(a.id==TOOL_USB_NEXT) { usb_select(t,t->usb_index+1);return; }
+    if(a.id==TOOL_USB_OPEN || a.id==TOOL_USB_EJECT) {
+        long v=t->usb_volumes[t->usb_index];
+        if(!usb_browsable(SRV_USB_STATE(v)))return;
+        if(a.id==TOOL_USB_OPEN) {
+            char path[24];
+            snprintf(path,sizeof(path),"/usb%u",SRV_USB_GENERATION(v));
+            list_directory(t,path);
+        } else if(srv_usb_volume(t->usb_index,SRV_USB_GENERATION(v))<0)tool_status(t,"USB drive changed.");
+        return;
+    }
     if(a.id==TOOL_SD_MOUNT) {
         if(srv_sdxc_control(SRV_SDXC_MOUNT)==SRV_SDXC_MOUNTING) t->sdxc_open_pending=1;
         return;
