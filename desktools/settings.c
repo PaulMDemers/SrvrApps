@@ -235,10 +235,12 @@ static void offset_text(struct tool *t) {
     snprintf(text,sizeof(text),"%c%02d:%02d",value<0?'-':'+',abs/60,abs%60);
     desk_text_buffer_set(&t->name_text,text,strlen(text));
 }
-static void brightness_request(struct tool *t,unsigned value) {
+static void brightness_request(struct tool *t,unsigned value,unsigned keyboard) {
     struct desk_packet p=desk_packet_new(DESK_BRIGHTNESS);p.value=value;p.serial=++t->brightness_serial;
+    /* DESK_BRIGHTNESS.width carries level + 1 so that zero stays a query. */
+    p.width=keyboard;t->light_change=keyboard?2:value?1:0;
     t->brightness_pending=!desk_send(t->window.server,&p);t->brightness_at=srv_ticks();
-    if(!t->brightness_pending) { t->brightness_percent=-1;tool_layout(t);tool_status(t,"Brightness request could not be sent."); }
+    if(!t->brightness_pending) { t->brightness_percent=-1;t->key_light_state=0;tool_layout(t);tool_status(t,"Brightness request could not be sent."); }
 }
 static int audio_available(const struct tool *t) {
     return t->audio.state==SRV_AUDIO_READY || t->audio.state==SRV_AUDIO_PLAYING;
@@ -337,7 +339,7 @@ void tool_settings_display(struct tool *t,const struct desk_packet *p) {
         /* If the viewport is exceptionally short, prioritize the buttons. */
         int height=viewport(t).h;
         select_page(t,SETTINGS_DEVICES);
-        int target=DEVICES_DISPLAY+(height<144?144-height:0);
+        int target=(DEVICES_DISPLAY+(t->key_light_state?40:0))+(height<144?144-height:0);
         desk_scrollbar_scroll(&t->settings_scroll,target-t->settings_scroll.offset);
     }
     if(!was_ready || old_phase!=next.phase || geometry_changed || (p->serial && t->display_operation!=DESK_DISPLAY_QUERY)) tool_layout(t);
@@ -366,11 +368,13 @@ void tool_settings_tick(struct tool *t) {
         if(t->settings_page==SETTINGS_DEVICES || t->audio_requested!=SRV_AUDIO_QUERY)
             tool_status(t,"Sound controller did not respond.");
     }
-    if(t->window.server && (!t->brightness_serial || t->brightness_refresh) && !t->brightness_pending) {
-        t->brightness_refresh=0;brightness_request(t,0);
+    if(t->window.server && (!t->brightness_serial || t->brightness_refresh ||
+       (t->key_light_state && t->settings_page==SETTINGS_DEVICES && !t->key_light.dragging &&
+        !t->brightness.dragging && (uint64_t)srv_ticks()-t->brightness_at>=50)) && !t->brightness_pending) {
+        t->brightness_refresh=0;brightness_request(t,0,0);
     }
     if(t->brightness_pending && (uint64_t)srv_ticks()-t->brightness_at>500) {
-        t->brightness_pending=0;t->brightness_percent=-1;tool_layout(t);
+        t->brightness_pending=0;t->brightness_percent=-1;t->key_light_state=0;tool_layout(t);
         if(t->settings_page==SETTINGS_DEVICES) tool_status(t,"Brightness controller did not respond.");
     }
 }
@@ -379,12 +383,18 @@ void tool_settings_brightness(struct tool *t,const struct desk_packet *p) {
     t->brightness_pending=0;
     int old=t->brightness_percent;t->brightness_percent=p->value<=100?(int)p->value:-1;
     if(t->brightness_percent>=0) desk_slider_set(&t->brightness,t->brightness_percent);
-    if((old<0)!=(t->brightness_percent<0)) tool_layout(t);
+    int previous=t->key_light_state;
+    t->key_light_state=p->height<=3 && p->width<=256?(int)p->height:0;
+    t->key_light_level=(int)p->width-1;
+    if(t->key_light_state && !t->key_light.dragging)
+        desk_slider_set(&t->key_light,t->key_light_level<0?0:t->key_light_level);
+    if(previous!=t->key_light_state || (old<0)!=(t->brightness_percent<0)) tool_layout(t);
     t->window.dirty=1;
-    desk_log("desktools: brightness percent=%d\n",t->brightness_percent);
+    if(!t->key_light_state || t->brightness_serial==1 || t->light_change) desk_log("desktools: brightness percent=%d\n",t->brightness_percent);
     if(t->settings_page==SETTINGS_DEVICES) {
-        if(t->brightness_percent<0) tool_status(t,"Brightness is unavailable on this system.");
-        else if(t->brightness_serial>1) tool_status(t,"Brightness applied for this session.");
+        if(t->light_change==2) tool_status(t,t->key_light_state==1?"Keyboard brightness requested.":"Keyboard brightness unavailable.");
+        else if(t->brightness_percent<0 && !t->key_light_state) tool_status(t,"Brightness is unavailable on this system.");
+        else if(t->light_change==1) tool_status(t,"Brightness applied for this session.");
     }
 }
 static void settings_controls(struct tool *t) {
@@ -432,6 +442,7 @@ static void settings_controls(struct tool *t) {
         desk_ui_add(&t->ui,SETTINGS_TWO_FINGER_TAP,DESK_CONTROL_CHECK,&t->checks[10],"Two-finger tap to right-click");
         desk_ui_add(&t->ui,SETTINGS_WIFI,DESK_CONTROL_BUTTON,&t->buttons[23],"Wi-Fi");
         desk_ui_add(&t->ui,SETTINGS_BRIGHTNESS,DESK_CONTROL_SLIDER,&t->brightness,NULL);
+        desk_ui_add(&t->ui,SETTINGS_KEY_LIGHT,DESK_CONTROL_SLIDER,&t->key_light,NULL);
         desk_ui_add(&t->ui,SETTINGS_AUDIO_VOLUME,DESK_CONTROL_SLIDER,&t->audio_volume,NULL);
         desk_ui_add(&t->ui,SETTINGS_AUDIO_SPEAKERS,DESK_CONTROL_CHECK,&t->checks[11],"Speakers");
         desk_ui_add(&t->ui,SETTINGS_AUDIO_HEADPHONES,DESK_CONTROL_CHECK,&t->checks[12],"Headphones");
@@ -479,6 +490,7 @@ static void select_page(struct tool *t, enum settings_page page) {
 void tool_settings_init(struct tool *t) {
     t->audio_wanted_volume=-1;
     desk_slider_init(&t->audio_volume);desk_slider_range(&t->audio_volume,0,100,1);
+    desk_slider_init(&t->key_light);desk_slider_range(&t->key_light,0,255,1);
     t->brightness_percent=-1;desk_slider_init(&t->brightness);desk_slider_range(&t->brightness,5,100,1);
     t->preferences=desk_preferences_default();t->preferences_status=DESK_PREF_LOADING;offset_text(t);
     desk_slider_init(&t->pointer_speed);desk_slider_range(&t->pointer_speed,1,5,1);
@@ -586,7 +598,7 @@ static void general_layout(struct tool *t,int top) {
 }
 
 static void devices_layout(struct tool *t,int top) {
-    int w=t->window.width,display=top+DEVICES_DISPLAY,sound=top+DEVICES_SOUND,brightness=top+DEVICES_BRIGHTNESS;
+    int w=t->window.width,display=top+(DEVICES_DISPLAY+(t->key_light_state?40:0)),sound=top+(DEVICES_SOUND+(t->key_light_state?40:0)),brightness=top+DEVICES_BRIGHTNESS;
     int ready=t->display_ready && (!t->display_pending || t->display_operation==DESK_DISPLAY_QUERY);
     int trial=t->display.phase==DESK_DISPLAY_TRIAL;
     desk_button_configure(&t->buttons[18],(struct desk_rect){24,display+72,140,32},ready && !trial && (t->display.capabilities&DESK_DISPLAY_CAP_MODE_SET) && t->display.mode_count>1 && visible(t,display+72,32));
@@ -602,6 +614,8 @@ static void devices_layout(struct tool *t,int top) {
     desk_button_configure(&t->buttons[17],(struct desk_rect){164,sound+164,80,32},available && visible(t,sound+164,32));
     desk_slider_configure(&t->pointer_speed,(struct desk_rect){24,top+40,w-72,32},visible(t,top+40,32));
     desk_slider_set(&t->pointer_speed,t->preferences.pointer_speed);
+    desk_slider_configure(&t->key_light,t->key_light_state?(struct desk_rect){24,brightness+108,w-72,32}:(struct desk_rect){0},
+        t->key_light_state==1 && visible(t,brightness+108,32));
     desk_slider_configure(&t->brightness,(struct desk_rect){24,brightness+36,w-72,32},t->brightness_percent>=0 && visible(t,brightness+36,32));
     desk_check_configure(&t->checks[7],(struct desk_rect){24,top+88,w-64,32},visible(t,top+88,32),t->preferences.pointer_acceleration,0);
     desk_check_configure(&t->checks[8],(struct desk_rect){24,top+128,w-64,32},visible(t,top+128,32),t->preferences.disable_while_typing,0);
@@ -644,7 +658,7 @@ void tool_settings_layout(struct tool *t) {
         [SETTINGS_APPEARANCE]=appearance.scale+76,
         [SETTINGS_WALLPAPER]=wallpaper_grid_top(t)+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP)+custom_rows*WALLPAPER_REMOVE_ROW,
         [SETTINGS_GENERAL]=366,
-        [SETTINGS_DEVICES]=DEVICES_DISPLAY+218,
+        [SETTINGS_DEVICES]=(DEVICES_DISPLAY+(t->key_light_state?40:0))+218,
         [SETTINGS_USERS]=214
     };
     int old_limit=desk_scrollbar_limit(&t->settings_scroll);
@@ -755,15 +769,21 @@ static void devices_draw(struct tool *t,struct desk_canvas *c,const struct desk_
     if(t->brightness_percent>=0) snprintf(label,sizeof(label),"Display brightness: %d%%",t->brightness_percent);
     else snprintf(label,sizeof(label),"Display brightness: unavailable");
     desk_label_draw(c,(struct desk_rect){24,brightness,c->width-64,28},theme->body,label,theme->text);
-    desk_label_draw(c,(struct desk_rect){24,brightness+76,c->width-64,28},theme->body,"5–100% · applies to this session",theme->muted);
-    int sound=top+DEVICES_SOUND;
+    if(t->key_light_state) {
+        if(t->key_light_state==3) snprintf(label,sizeof(label),"Keyboard light unavailable");
+        else if(t->key_light_state==2) snprintf(label,sizeof(label),"Keyboard light · press F5");
+        else if(t->key_light_level<0) snprintf(label,sizeof(label),"Keyboard brightness");
+        else snprintf(label,sizeof(label),"Keyboard brightness %d%%",(t->key_light_level*100+127)/255);
+        desk_label_draw(c,(struct desk_rect){24,brightness+76,c->width-64,28},theme->body,label,theme->text);
+    } else desk_label_draw(c,(struct desk_rect){24,brightness+76,c->width-64,28},theme->body,"5–100% · applies to this session",theme->muted);
+    int sound=top+(DEVICES_SOUND+(t->key_light_state?40:0));
     static const char *states[]={"Sound · not enabled","Sound · unavailable","Sound · ready","Sound · playing","Sound · device error"};
     desk_label_draw(c,(struct desk_rect){24,sound,c->width-64,28},theme->body,states[t->audio.state<=SRV_AUDIO_FAULT?t->audio.state:SRV_AUDIO_FAULT],theme->text);
     snprintf(label,sizeof(label),"Output volume: %d%%",t->audio_volume.value);
     desk_label_draw(c,(struct desk_rect){24,sound+40,c->width-64,28},theme->body,label,theme->text);
     desk_label_draw(c,(struct desk_rect){24,sound+212,c->width-64,28},theme->body,(t->audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY)?"Stop playback to change sound settings.":"A short, quiet test tone",theme->muted);
     desk_label_draw(c,(struct desk_rect){24,sound+248,c->width-64,28},theme->body,(t->audio.capabilities&SRV_AUDIO_CAP_JACK_SENSE)?(t->audio.headphone_present?"Headphones connected.":"No headphones detected."):(t->audio.capabilities&SRV_AUDIO_CAP_HEADPHONES)?"Choose headphones after plugging them in.":audio_available(t)?"Speaker output only.":"Sound output is unavailable in this session.",theme->muted);
-    int display=top+DEVICES_DISPLAY;
+    int display=top+(DEVICES_DISPLAY+(t->key_light_state?40:0));
     desk_label_draw(c,(struct desk_rect){24,display,c->width-64,28},theme->body,"Display",theme->text);
     if(t->display_ready) snprintf(label,sizeof(label),"Current: %u x %u · %s",t->display.width,t->display.height,desk_scale_label(t->display.scale));
     else snprintf(label,sizeof(label),"Display information unavailable");
@@ -869,7 +889,10 @@ void tool_settings_action(struct tool *t,struct desk_action a) {
     } else if(activated && (a.id==SETTINGS_AUDIO_SPEAKERS || a.id==SETTINGS_AUDIO_HEADPHONES)) {
         audio_request(t,SRV_AUDIO_OUTPUT,a.id==SETTINGS_AUDIO_HEADPHONES);
     } else if(a.id==SETTINGS_BRIGHTNESS && (a.flags&DESK_WIDGET_CHANGED) && t->brightness_percent>=0) {
-        brightness_request(t,t->brightness.value);
+        brightness_request(t,t->brightness.value,0);
+    } else if(a.id==SETTINGS_KEY_LIGHT && (a.flags&DESK_WIDGET_CHANGED) && t->key_light_state==1) {
+        t->key_light_level=t->key_light.value;
+        brightness_request(t,0,(unsigned)t->key_light.value+1);
     } else if(activated && a.id>=SETTINGS_CURSOR_ICON && a.id<SETTINGS_CURSOR_SCALE) {
         value.cursor_icon=a.id-SETTINGS_CURSOR_ICON;request(t,&value,DESK_PREF_CURSOR_ICON);
     } else if(a.id==SETTINGS_CURSOR_SCALE && (a.flags&DESK_WIDGET_CHANGED)) {
