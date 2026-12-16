@@ -246,11 +246,13 @@ static void sensors_refresh(struct tool *t,int force) {
         }
     }
     unsigned count=9;
+#ifdef SRV_SMC_AMBIENT_VALID
     if(t->smc_fresh && (fan.flags&SRV_SMC_AMBIENT_VALID)) {
         snprintf(t->sensor_values[9],64,"%u raw",fan.ambient_raw);
         t->sensor_rows[9]=(struct desk_table_row){.id=10,.cells={"Ambient light",t->sensor_values[9]}};
         count++;
     }
+#endif
     desk_table_rows(&t->sensor_table,t->sensor_rows,count);
     if(force) desk_log("desktools: sensors-refresh valid=%d fresh=%d state=%u flags=%u samples=%llu fan-state=%u fan-fresh=%d fan-samples=%llu\n",
         t->thermal_valid,t->thermal_fresh,s.state,s.flags,(unsigned long long)s.samples,fan.state,t->smc_fresh,(unsigned long long)fan.samples);
