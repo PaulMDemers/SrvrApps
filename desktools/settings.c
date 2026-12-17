@@ -1002,7 +1002,7 @@ void tool_settings_receive(struct tool *t,const struct desk_packet *packet) {
     static const char *status[]={"Loading saved preferences…","Changes save automatically.",
         "Applied · saving preferences…","Applied for this session · preferences could not be saved.",
         "Applied for this session · the settings file changed elsewhere."};
-    if(!t->wallpaper_remove_deadline) tool_status(t,status[packet->value]);
+    if(!t->settings_wifi && !t->wallpaper_remove_deadline) tool_status(t,status[packet->value]);
     /* A save acknowledgement changes status, not geometry or interaction.
      * Relayout here would disarm a click held while the worker finishes. */
     if(size_changed || ((editor_changed || slideshow_changed) && t->settings_page==SETTINGS_WALLPAPER)) tool_layout(t);

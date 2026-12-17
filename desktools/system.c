@@ -48,6 +48,10 @@ static int wifi_selectable(const struct tool *t) {
     return wifi_visible(t) && t->wifi_valid && (t->wifi.flags&SRV_WIFI_READY) && i>=0 && (unsigned)i<t->wifi.count &&
         (t->wifi.row[i].flags&SRV_WIFI_ROW_SELECTABLE);
 }
+/* Earlier SDKs have no in-progress scan state. */
+#ifndef SRV_WIFI_SCANNING
+#define SRV_WIFI_SCANNING 0u
+#endif
 static int wifi_control(const struct tool *t) {
     return wifi_visible(t) && t->wifi_valid && (t->wifi.flags&SRV_WIFI_CONTROL);
 }
@@ -71,7 +75,9 @@ void tool_wifi_refresh(struct tool *t) {
     int control=(n.flags&SRV_WIFI_CONTROL)!=0;
     int valid=result==SRV_WIFI_OK && n.version==SRV_WIFI_VERSION && n.size==sizeof n &&
         n.count<=SRV_WIFI_ROWS && n.adapter_count<=SRV_WIFI_ADAPTERS &&
-        !(n.flags&~(SRV_WIFI_READY|SRV_WIFI_CONTROL|state)) &&
+        !(n.flags&~(SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_SCANNING|state)) &&
+        (!(n.flags&SRV_WIFI_SCANNING) || (n.flags==SRV_WIFI_SCANNING && n.owner && n.adapter_count &&
+            !n.generation && !n.count && n.selected==SRV_WIFI_NONE)) &&
         (!state || (control && !(state&(state-1)))) &&
         (!control || (n.count==1 && n.owner && n.generation)) &&
         (!n.count || (n.owner && n.generation && (n.flags&SRV_WIFI_READY))) &&
@@ -101,6 +107,16 @@ void tool_wifi_refresh(struct tool *t) {
         desk_log("desktools: wifi-refresh valid=%d adapters=%u ready=%u rows=%u\n",valid,t->wifi.adapter_count,(t->wifi.flags&SRV_WIFI_READY)!=0,t->wifi.count);
     desk_table_rows(&t->wifi_table,t->wifi_rows,t->wifi.count);
     tool_wifi_layout(t);t->window.dirty=1;
+}
+/* Device polling can delay timer ticks. Use elapsed time so an idle
+ * window sees the first result without a pointer event or a manual refresh. */
+void tool_wifi_tick(struct tool *t,uint64_t now) {
+    if(now<t->wifi_next_us)return;
+    tool_wifi_refresh(t);
+    unsigned state=wifi_connection_state(&t->wifi);
+    int pending=(t->wifi.flags&SRV_WIFI_SCANNING) || state==SRV_WIFI_CONNECTING ||
+        state==SRV_WIFI_DISCONNECTING;
+    t->wifi_next_us=now+(pending?250000:1000000);
 }
 static const char *network_state(const struct tool *t) {
     if(!t->network_valid) return "Network information unavailable";
@@ -346,13 +362,26 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
         desk_label_draw(c,(struct desk_rect){16,16,c->width-32,30},theme->heading,"Wi-Fi",theme->text);
     char state[160];
     unsigned connection=wifi_connection_state(&t->wifi);
+    int scanning=t->wifi_valid && (t->wifi.flags&SRV_WIFI_SCANNING);
+    if(t->settings_wifi && connection==SRV_WIFI_CONNECTED)t->wifi_connected_draws++;
     if(!t->wifi_valid)snprintf(state,sizeof state,"Wi-Fi information unavailable");
+    else if(scanning) {
+        unsigned frame=(unsigned)(t->wifi_next_us/250000)%3;
+        snprintf(state,sizeof state,"%s · Scanning for networks%s",t->wifi.adapter,&"..."[frame]);
+        t->wifi_scan_draws++;
+    }
     else if(!t->wifi.owner)snprintf(state,sizeof state,"No Wi-Fi discovery results available");
     else if(!(t->wifi.flags&SRV_WIFI_READY))snprintf(state,sizeof state,"Wi-Fi discovery results expired");
-    else snprintf(state,sizeof state,"%s · Adapter %llu · %u networks%s",t->wifi.adapter,
-        (unsigned long long)t->wifi.owner,t->wifi.count,connection==SRV_WIFI_CONNECTED?" · Connected":"");
+    else {
+        char number[48]="";
+        if(t->wifi.adapter_count>1)
+            snprintf(number,sizeof number," · Adapter %llu",(unsigned long long)t->wifi.owner);
+        snprintf(state,sizeof state,"%s%s · %u network%s%s",t->wifi.adapter,number,
+            t->wifi.count,t->wifi.count==1?"":"s",connection==SRV_WIFI_CONNECTED?" · Connected":"");
+    }
     desk_label_draw(c,(struct desk_rect){16,t->settings_wifi?54:98,c->width-32,26},theme->body,state,theme->text);
-    const char *hint=connection==SRV_WIFI_CLOSED?"Connection closed for this session.":
+    const char *hint=scanning?"Networks will appear here automatically.":
+        connection==SRV_WIFI_CLOSED?"Connection closed for this session.":
         connection==SRV_WIFI_DISCONNECTED?"Select the network to reconnect.":
         connection==SRV_WIFI_DISCONNECTING?"Finishing network activity.":
         connection?"":wifi_control(t)?"Select a network to connect.":"Refresh updates saved discovery results.";
