@@ -52,6 +52,10 @@ static int wifi_selectable(const struct tool *t) {
 #ifndef SRV_WIFI_SCANNING
 #define SRV_WIFI_SCANNING 0u
 #endif
+#ifndef SRV_WIFI_PERSONAL
+#define SRV_WIFI_PERSONAL 0u
+#define SRV_WIFI_ROW_PROVISIONED 0u
+#endif
 static int wifi_control(const struct tool *t) {
     return wifi_visible(t) && t->wifi_valid && (t->wifi.flags&SRV_WIFI_CONTROL);
 }
@@ -75,31 +79,41 @@ void tool_wifi_refresh(struct tool *t) {
     int control=(n.flags&SRV_WIFI_CONTROL)!=0;
     int valid=result==SRV_WIFI_OK && n.version==SRV_WIFI_VERSION && n.size==sizeof n &&
         n.count<=SRV_WIFI_ROWS && n.adapter_count<=SRV_WIFI_ADAPTERS &&
-        !(n.flags&~(SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_SCANNING|state)) &&
+        !(n.flags&~(SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_SCANNING|SRV_WIFI_PERSONAL|state)) &&
         (!(n.flags&SRV_WIFI_SCANNING) || (n.flags==SRV_WIFI_SCANNING && n.owner && n.adapter_count &&
             !n.generation && !n.count && n.selected==SRV_WIFI_NONE)) &&
         (!state || (control && !(state&(state-1)))) &&
-        (!control || (n.count==1 && n.owner && n.generation)) &&
+        (!(n.flags&SRV_WIFI_PERSONAL) || (control && n.count)) &&
+        (!control || ((n.count==1 || (n.flags&SRV_WIFI_PERSONAL)) && n.owner && n.generation)) &&
         (!n.count || (n.owner && n.generation && (n.flags&SRV_WIFI_READY))) &&
         (n.selected==SRV_WIFI_NONE || n.selected<n.count);
     if(valid)for(unsigned i=0;i<n.count;i++){
-        if((n.row[i].flags&~63u) || n.row[i].index!=i ||
+        if((n.row[i].flags&~(63u|((n.flags&SRV_WIFI_PERSONAL)?SRV_WIFI_ROW_PROVISIONED:0u))) || n.row[i].index!=i ||
            !n.row[i].channel || n.row[i].channel>196 ||
            !memchr(n.row[i].name,0,sizeof n.row[i].name) ||
            ((n.row[i].flags&SRV_WIFI_ROW_SELECTABLE) && (n.row[i].flags&(SRV_WIFI_ROW_HIDDEN|SRV_WIFI_ROW_CONFLICT))))valid=0;
     }
+    unsigned prior=t->wifi.flags;
     t->wifi_valid=valid;t->wifi=valid?n:(struct srv_wifi_snapshot){.selected=SRV_WIFI_NONE};
     t->wifi.adapter[sizeof t->wifi.adapter-1]=0;
     if(owner!=t->wifi.owner || generation!=t->wifi.generation || !valid){
         desk_list_select(&t->wifi_table.body,-1);t->wifi_notice[0]=0;
+        if(owner==t->wifi.owner && (prior&SRV_WIFI_CONNECTING) &&
+           (t->wifi.flags&SRV_WIFI_PERSONAL) && (t->wifi.flags&SRV_WIFI_DISCONNECTED))
+            snprintf(t->wifi_notice,sizeof t->wifi_notice,"Could not connect. Check the password and try again.");
     }
+#ifdef SRV_WIFI_JOIN_PSK
+    if(t->wifi_join.select.owner && (!wifi_can_connect(t) || !(t->wifi.flags&SRV_WIFI_PERSONAL) ||
+       t->wifi_join.select.index!=(unsigned)t->wifi_table.body.selected))tool_wifi_cancel(t);
+#endif
     for(unsigned i=0;i<t->wifi.count;i++){
         const struct srv_wifi_row *r=&t->wifi.row[i];
         snprintf(t->wifi_values[i][0],40,"%u",r->channel);
         snprintf(t->wifi_values[i][1],40,"%s",r->flags&SRV_WIFI_ROW_PRIVACY?"Protected":"Open");
-        snprintf(t->wifi_values[i][2],40,"%s",state==SRV_WIFI_CONNECTED?"Connected":
-            state==SRV_WIFI_CONNECTING?"Connecting":state==SRV_WIFI_DISCONNECTING?"Disconnecting":
-            state==SRV_WIFI_FAILED?"Connection failed":state==SRV_WIFI_CLOSED || state==SRV_WIFI_DISCONNECTED?"Disconnected":r->flags&SRV_WIFI_ROW_CONFLICT?"Conflicting data":
+        unsigned row_state=(!(n.flags&SRV_WIFI_PERSONAL) || n.selected==i)?state:0;
+        snprintf(t->wifi_values[i][2],40,"%s",row_state==SRV_WIFI_CONNECTED?"Connected":
+            row_state==SRV_WIFI_CONNECTING?"Connecting":row_state==SRV_WIFI_DISCONNECTING?"Disconnecting":
+            row_state==SRV_WIFI_FAILED?"Connection failed":row_state==SRV_WIFI_CLOSED || row_state==SRV_WIFI_DISCONNECTED?"Disconnected":r->flags&SRV_WIFI_ROW_CONFLICT?"Conflicting data":
             r->flags&SRV_WIFI_ROW_HIDDEN?"Name hidden":t->wifi.selected==i?"Selected":"Available");
         t->wifi_rows[i]=(struct desk_table_row){.id=i+1,.cells={r->flags&SRV_WIFI_ROW_HIDDEN?"Hidden network":r->name,t->wifi_values[i][0],t->wifi_values[i][1],t->wifi_values[i][2]}};
     }
@@ -327,7 +341,59 @@ void tool_wifi_layout(struct tool *t) {
     desk_button_configure(&t->buttons[7],controlled?(struct desk_rect){16,h-104,100,28}:(struct desk_rect){0},wifi_can_connect(t));
     desk_button_configure(&t->buttons[8],controlled?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},wifi_can_disconnect(t));
 }
+void tool_wifi_cancel(struct tool *t) {
+#ifdef SRV_WIFI_JOIN_PSK
+    if(t->wifi_join.select.owner)t->window.dirty=1;
+    t->wifi_overflow=0;
+    volatile uint8_t *p=(volatile uint8_t *)&t->wifi_join;
+    for(unsigned i=0;i<sizeof t->wifi_join;i++)p[i]=0;
+#else
+    (void)t;
+#endif
+}
+
+#ifdef SRV_WIFI_JOIN_PSK
+static void wifi_submit(struct tool *t) {
+    struct srv_wifi_join *j=&t->wifi_join;
+    if(!wifi_can_connect(t) || j->select.index!=(unsigned)t->wifi_table.body.selected ||
+       t->wifi.owner!=j->select.owner || t->wifi.generation!=j->select.generation) {
+        tool_wifi_cancel(t);
+        return;
+    }
+    if(j->length<8 || t->wifi_overflow)return;
+    long result=srv_wifi_join(j);
+    tool_wifi_cancel(t);
+    tool_wifi_refresh(t);
+    if(result!=SRV_WIFI_OK)snprintf(t->wifi_notice,sizeof t->wifi_notice,"Select the network and try again.");
+}
+#endif
+
+int tool_wifi_key(struct tool *t,const struct srv_key_event *k) {
+#ifdef SRV_WIFI_JOIN_PSK
+    struct srv_wifi_join *j=&t->wifi_join;
+    if(!j->select.owner)return 0;
+    if((k->flags&SRV_KEY_CANCEL) || !wifi_can_connect(t))tool_wifi_cancel(t);
+    else if((k->flags&SRV_KEY_DOWN_EVENT) && !(k->modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META))) {
+        if(k->usage==SRV_KEY_ESCAPE)tool_wifi_cancel(t);
+        else if(k->usage==SRV_KEY_ENTER)wifi_submit(t);
+        else if(k->usage==SRV_KEY_BACKSPACE) {
+            if(t->wifi_overflow)t->wifi_overflow=0;
+            else if(j->length)j->pass[--j->length]=0;
+        } else if(k->codepoint>=32 && k->codepoint<=126) {
+            if(j->length==sizeof j->pass)t->wifi_overflow=1;
+            else j->pass[j->length++]=(uint8_t)k->codepoint;
+        }
+        t->window.dirty=1;
+    }
+    return 1;
+#else
+    (void)t;(void)k;return 0;
+#endif
+}
+
 void tool_wifi_action(struct tool *t,struct desk_action a) {
+    if(a.id!=SYSTEM_WIFI_CONNECT && (a.flags&(DESK_WIDGET_CHANGED|DESK_WIDGET_ACTIVATED)))
+        tool_wifi_cancel(t);
     if(a.id==SYSTEM_WIFI_TABLE && (a.flags&DESK_WIDGET_CHANGED)) { tool_wifi_layout(t);t->window.dirty=1; }
     if(!(a.flags&DESK_WIDGET_ACTIVATED)) return;
     if(a.id==SYSTEM_WIFI_ADAPTER && wifi_visible(t)) { desk_list_select(&t->wifi_table.body,-1);t->wifi.generation=0;t->wifi.owner=t->wifi.next_owner;tool_wifi_refresh(t); }
@@ -345,6 +411,17 @@ void tool_wifi_action(struct tool *t,struct desk_action a) {
         struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
             .owner=t->wifi.owner,.generation=t->wifi.generation,
             .index=connect?t->wifi.row[t->wifi_table.body.selected].index:SRV_WIFI_NONE};
+#ifdef SRV_WIFI_JOIN_PSK
+        if(connect && (t->wifi.flags&SRV_WIFI_PERSONAL) && !(t->wifi.row[request.index].flags&SRV_WIFI_ROW_PROVISIONED)) {
+            if(t->wifi_join.select.owner)wifi_submit(t);
+            else {
+                t->wifi_join.select=request;
+                t->wifi_notice[0]=0;
+                t->window.dirty=1;
+            }
+            return;
+        }
+#endif
         long result=connect?srv_wifi_connect(&request):srv_wifi_disconnect(&request);
         desk_log("wifi-ui-command: role=%s action=%s result=%ld generation=%llu\n",
             t->settings_wifi?"settings":"system",connect?"connect":"disconnect",result,(unsigned long long)request.generation);
@@ -380,6 +457,18 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
             t->wifi.count,t->wifi.count==1?"":"s",connection==SRV_WIFI_CONNECTED?" · Connected":"");
     }
     desk_label_draw(c,(struct desk_rect){16,t->settings_wifi?54:98,c->width-32,26},theme->body,state,theme->text);
+#ifdef SRV_WIFI_JOIN_PSK
+    if(t->wifi_join.select.owner) {
+        char mask[64]={0};
+        memset(mask,'*',t->wifi_join.length);
+        snprintf(state,sizeof state,"Password  %s_",mask);
+        desk_label_draw(c,(struct desk_rect){16,c->height-68,c->width-32,24},theme->body,state,theme->text);
+        desk_label_draw(c,(struct desk_rect){16,c->height-40,c->width-32,24},theme->body,
+            t->wifi_overflow?"63 characters maximum. Backspace to correct.":
+            t->wifi_join.length<8?"8 to 63 characters   Esc cancels":"Enter to connect   Esc cancels",theme->muted);
+        return;
+    }
+#endif
     const char *hint=scanning?"Networks will appear here automatically.":
         connection==SRV_WIFI_CLOSED?"Connection closed for this session.":
         connection==SRV_WIFI_DISCONNECTED?"Select the network to reconnect.":

@@ -193,6 +193,10 @@ struct tool {
     char wifi_values[SRV_WIFI_ROWS][3][40];
     char wifi_notice[160];
     int wifi_valid, settings_wifi;
+#ifdef SRV_WIFI_JOIN_PSK
+    struct srv_wifi_join wifi_join;
+    int wifi_overflow;
+#endif
     uint64_t wifi_next_us;
     unsigned wifi_scan_draws,wifi_connected_draws;
     struct desk_table device_table;
@@ -237,6 +241,8 @@ void tool_battery_capture_tick(struct tool *tool);
 void tool_wifi_init(struct tool *tool);
 void tool_wifi_layout(struct tool *tool);
 void tool_wifi_refresh(struct tool *tool);
+void tool_wifi_cancel(struct tool *tool);
+int tool_wifi_key(struct tool *tool,const struct srv_key_event *key);
 void tool_wifi_tick(struct tool *tool,uint64_t now);
 void tool_wifi_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_wifi_action(struct tool *tool,struct desk_action action);
