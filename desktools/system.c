@@ -122,6 +122,10 @@ void tool_wifi_refresh(struct tool *t) {
     for(unsigned i=0;i<t->wifi.count;i++){
         const struct srv_wifi_row *r=&t->wifi.row[i];
         if(r->flags&SRV_WIFI_ROW_OFFLINE)t->wifi_values[i][0][0]=0;
+#ifdef SRV_WIFI_LINK_RECENT
+        else if(r->scan_dbm<0 && r->scan_dbm>=-127)
+            snprintf(t->wifi_values[i][0],40,"%u / %d",r->channel,(int)r->scan_dbm);
+#endif
         else snprintf(t->wifi_values[i][0],40,"%u",r->channel);
         snprintf(t->wifi_values[i][1],40,"%s",r->flags&SRV_WIFI_ROW_SAVED?"Saved":r->flags&SRV_WIFI_ROW_PRIVACY?"Protected":"Open");
         unsigned row_state=(!(n.flags&SRV_WIFI_PERSONAL) || n.selected==i)?state:0;
@@ -332,7 +336,13 @@ void tool_system_refresh(struct tool *t,int force) {
 }
 void tool_wifi_init(struct tool *t) {
     desk_table_init(&t->wifi_table);
-    static const struct desk_table_column wifi_columns[]={{"Network",0,0,0},{"Channel",88,0,0},{"Security",110,0,0},{"State",144,0,0}};
+    static const struct desk_table_column wifi_columns[]={{"Network",0,0,0},
+#ifdef SRV_WIFI_LINK_RECENT
+        {"Ch / dBm",96,0,0},
+#else
+        {"Channel",88,0,0},
+#endif
+        {"Security",110,0,0},{"State",144,0,0}};
     desk_table_columns(&t->wifi_table,wifi_columns,4);
     desk_ui_add(&t->ui,SYSTEM_WIFI_TABLE,DESK_CONTROL_TABLE,&t->wifi_table,NULL);
     desk_ui_add(&t->ui,SYSTEM_WIFI_SELECT,DESK_CONTROL_BUTTON,&t->buttons[5],"Select network");
@@ -522,8 +532,16 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
         char number[48]="";
         if(t->wifi.adapter_count>1)
             snprintf(number,sizeof number," · Adapter %llu",(unsigned long long)t->wifi.owner);
+        const char *status=connection==SRV_WIFI_CONNECTED?" · Connected":"";
+#ifdef SRV_WIFI_LINK_RECENT
+        if(connection==SRV_WIFI_CONNECTED && t->wifi.selected<t->wifi.count) {
+            unsigned link=t->wifi.row[t->wifi.selected].link;
+            if(link==SRV_WIFI_LINK_QUIET)status=" · Checking link…";
+            if(link==SRV_WIFI_LINK_RECENT)status=" · Link active";
+        }
+#endif
         snprintf(state,sizeof state,"%s%s · %u network%s%s",t->wifi.adapter,number,
-            t->wifi.count,t->wifi.count==1?"":"s",connection==SRV_WIFI_CONNECTED?" · Connected":"");
+            t->wifi.count,t->wifi.count==1?"":"s",status);
     }
     desk_label_draw(c,(struct desk_rect){16,t->settings_wifi?54:98,c->width-32,26},theme->body,state,theme->text);
 #ifdef SRV_WIFI_JOIN_PSK
@@ -543,6 +561,10 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
     const char *hint=(t->wifi.flags&SRV_WIFI_STORAGE_ERROR)?"Could not update saved networks. Check workspace or storage limit.":
         (t->wifi.flags&SRV_WIFI_REFRESH_PENDING)?"Updating networks…":scanning?"Networks will appear here automatically.":
         connection==SRV_WIFI_CLOSED?"Connection closed for this session.":
+#ifdef SRV_WIFI_LINK_RECENT
+        connection==SRV_WIFI_CONNECTED && t->wifi.selected<t->wifi.count &&
+            t->wifi.row[t->wifi.selected].scan_dbm<0?"Signal strength in dBm is from the last scan.":
+#endif
         (t->wifi.flags&SRV_WIFI_PROFILES) && t->buttons[11].enabled?"Connect once or save for automatic connections.":
         connection==SRV_WIFI_DISCONNECTED?"Select the network to reconnect.":
         connection==SRV_WIFI_DISCONNECTING?"Finishing network activity.":
