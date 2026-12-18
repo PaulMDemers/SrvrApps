@@ -366,9 +366,8 @@ int main(int argc,char **argv) {
     }
     tool_timing_end(t->role,t->window.window,"role-init",timing);
     while(!t->quit && !t->window.failed && !t->window.closed) {
-        if(t->settings_wifi && srv_ticks()-t->refresh_tick>=100) {
-            t->refresh_tick=srv_ticks();tool_wifi_refresh(t);
-        } else if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_tick(t);
+        if(t->settings_wifi) tool_wifi_tick(t,(uint64_t)srv_monotonic_us());
+        else if(t->role==DESK_APP_SETTINGS) tool_settings_tick(t);
         if(desk_clipboard_tick(&t->clip,srv_ticks())<0) tool_clipboard_result(t,-1);
         for(unsigned n=0;n<32;n++) {
             struct desk_packet p;int r=desk_app_poll(&t->window,&p);
@@ -406,6 +405,8 @@ int main(int argc,char **argv) {
            t->job.busy || t->clip.mode || t->title_dirty || desk_app_wait(&t->window,10)<0)
             srv_sleep_ticks(1);
     }
+    if(t->settings_wifi)
+        desk_log("desktools: wifi-draw scanning=%u connected=%u\n",t->wifi_scan_draws,t->wifi_connected_draws);
     if(coexist) {
         for(unsigned i=0;i<captured;i++) capture_print("checkpoint",capture_states[i]);
         capture_print("final",capture_state(t,t->window.input_serial));
