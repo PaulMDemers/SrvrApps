@@ -70,6 +70,7 @@ void tool_dispatch(struct tool *t,struct desk_action a) {
     else if(t->role==DESK_APP_SYSTEM) tool_system_action(t,a);
 }
 static void key(struct tool *t,const struct srv_key_event *k) {
+    if(tool_wifi_key(t,k))return;
     if(tool_command_key(t,k))return;
     if(t->info_mode) { tool_files_info_key(t,k);return; }
     if(desk_popup_active(&t->context)) { tool_context_result(t,desk_popup_key(&t->context,k));return; }
@@ -207,7 +208,7 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
     } else if(p.type==DESK_CONTEXT) tool_context_open(t,p.x,p.y,p.value!=0);
     else if(p.type==DESK_FOCUS) {
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && p.value) t->brightness_refresh=1;
-        if(!p.value) desk_popup_cancel(&t->context);
+        if(!p.value) { tool_wifi_cancel(t);desk_popup_cancel(&t->context); }
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && !p.value) tool_settings_pointer(t,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL});
         if(t->info_mode) desk_ui_window_focus(&t->info_ui,p.value!=0);else if(t->prompt_mode) desk_prompt_focus(&t->prompt,p.value!=0);else if(t->picker_mode) desk_picker_focus(&t->picker,p.value!=0);else if(t->modal) desk_dialog_focus(&t->dialog,p.value!=0);else tool_content_focus(t,p.value!=0);t->window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) tool_menu_action(t,p.value);
@@ -413,6 +414,7 @@ int main(int argc,char **argv) {
         desk_log("text-coexist: file_worker=%s checkpoints=%u\n",file_capture?(t->worker_ready?"enabled":"MISSING"):(t->worker_ready?"UNEXPECTED":"disabled"),captured);
         if(file_capture) { if(!tool_file_capture_report() || tool_file_capture_cycles()!=5 || tool_file_capture_busy()) t->window.failed=1; }
     }
+    tool_wifi_cancel(t);
     tool_timing_event(t->role,t->window.window,"loop-exit");
     if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_close(t);
     timing=tool_timing_begin(t->role,t->window.window,"history-free");
