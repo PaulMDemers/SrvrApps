@@ -195,7 +195,7 @@ struct tool {
     int wifi_valid, settings_wifi;
 #ifdef SRV_WIFI_JOIN_PSK
     struct srv_wifi_join wifi_join;
-    int wifi_overflow;
+    int wifi_overflow,wifi_save;
 #endif
     uint64_t wifi_next_us;
     unsigned wifi_scan_draws,wifi_connected_draws;

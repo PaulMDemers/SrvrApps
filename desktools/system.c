@@ -355,10 +355,10 @@ void tool_wifi_layout(struct tool *t) {
     int top=t->settings_wifi?88:132;
     desk_table_configure(&t->wifi_table,wifi?(struct desk_rect){16,top,w-32,h>top+118?h-top-118:0}:(struct desk_rect){0},wifi);
     int controlled=wifi_control(t);
-    int entering=0;
+    int offer_save=0;
 #ifdef SRV_WIFI_JOIN_SAVE
     int managed=controlled && (t->wifi.flags&SRV_WIFI_PROFILES);
-    entering=managed && t->wifi_join.select.owner;
+    int entering=managed && t->wifi_join.select.owner;
     unsigned state=wifi_connection_state(&t->wifi);
     int idle=managed && !(t->wifi.flags&SRV_WIFI_REFRESH_PENDING) &&
         (!state || state==SRV_WIFI_DISCONNECTED) && !entering;
@@ -368,18 +368,20 @@ void tool_wifi_layout(struct tool *t) {
     int x=second?16:244,y=second?h-70:h-104;
     desk_button_configure(&t->buttons[9],managed && !entering?(struct desk_rect){x,y,88,28}:(struct desk_rect){0},idle);
     desk_button_configure(&t->buttons[10],managed && !entering?(struct desk_rect){x+96,y,88,28}:(struct desk_rect){0},idle && saved);
-    desk_button_configure(&t->buttons[11],entering?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},entering && t->wifi_join.length>=8 && !t->wifi_overflow);
+    offer_save=entering || (idle && !saved && wifi_can_connect(t));
+    desk_button_configure(&t->buttons[11],offer_save?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},
+        offer_save && (!entering || (t->wifi_join.length>=8 && !t->wifi_overflow)));
 #endif
     desk_button_configure(&t->buttons[5],wifi && !controlled?(struct desk_rect){16,h-104,164,28}:(struct desk_rect){0},!controlled && wifi_selectable(t));
     desk_button_configure(&t->buttons[6],wifi && (!(t->wifi.flags&SRV_WIFI_PROFILES) || t->wifi.adapter_count>1)?(struct desk_rect){controlled?244:192,h-104,controlled?124:164,28}:(struct desk_rect){0},wifi && t->wifi_valid && t->wifi.adapter_count>1);
     desk_button_configure(&t->buttons[7],controlled?(struct desk_rect){16,h-104,100,28}:(struct desk_rect){0},wifi_can_connect(t));
-    desk_button_configure(&t->buttons[8],controlled && !entering?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},wifi_can_disconnect(t));
+    desk_button_configure(&t->buttons[8],controlled && !offer_save?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},wifi_can_disconnect(t));
 }
 void tool_wifi_cancel(struct tool *t) {
 #ifdef SRV_WIFI_JOIN_PSK
     int active=t->wifi_join.select.owner!=0;
     if(active)t->window.dirty=1;
-    t->wifi_overflow=0;
+    t->wifi_overflow=t->wifi_save=0;
     volatile uint8_t *p=(volatile uint8_t *)&t->wifi_join;
     for(unsigned i=0;i<sizeof t->wifi_join;i++)p[i]=0;
     if(active)tool_wifi_layout(t);
@@ -421,7 +423,7 @@ int tool_wifi_key(struct tool *t,const struct srv_key_event *k) {
     if((k->flags&SRV_KEY_CANCEL) || !wifi_can_connect(t))tool_wifi_cancel(t);
     else if((k->flags&SRV_KEY_DOWN_EVENT) && !(k->modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META))) {
         if(k->usage==SRV_KEY_ESCAPE)tool_wifi_cancel(t);
-        else if(k->usage==SRV_KEY_ENTER)wifi_submit(t,0);
+        else if(k->usage==SRV_KEY_ENTER)wifi_submit(t,t->wifi_save);
         else if(k->usage==SRV_KEY_BACKSPACE) {
             if(t->wifi_overflow)t->wifi_overflow=0;
             else if(j->length)j->pass[--j->length]=0;
@@ -441,10 +443,6 @@ int tool_wifi_key(struct tool *t,const struct srv_key_event *k) {
 void tool_wifi_action(struct tool *t,struct desk_action a) {
 #ifdef SRV_WIFI_JOIN_SAVE
     if((t->wifi.flags&SRV_WIFI_PROFILES) && wifi_visible(t) && (a.flags&DESK_WIDGET_ACTIVATED)) {
-        if(a.id==SYSTEM_WIFI_SAVE) {
-            if(t->wifi_join.select.owner)wifi_submit(t,1);
-            return;
-        }
         if(a.id==SYSTEM_WIFI_RESCAN || a.id==SYSTEM_WIFI_FORGET) {
             int forget=a.id==SYSTEM_WIFI_FORGET;
             struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
@@ -473,16 +471,18 @@ void tool_wifi_action(struct tool *t,struct desk_action a) {
         tool_wifi_refresh(t);
         snprintf(t->wifi_notice,sizeof t->wifi_notice,"%s",result==SRV_WIFI_OK?"Network selected. Wi-Fi connection is not available yet.":result==SRV_WIFI_STALE?"The network list changed. Select a network again.":"This network is unavailable. Refresh the list and try again.");
     }
-    if((a.id==SYSTEM_WIFI_CONNECT && wifi_can_connect(t)) ||
+    int save=a.id==SYSTEM_WIFI_SAVE && (t->wifi.flags&SRV_WIFI_PROFILES) && t->buttons[11].enabled;
+    int connect=a.id==SYSTEM_WIFI_CONNECT || save;
+    if((connect && wifi_can_connect(t)) ||
        (a.id==SYSTEM_WIFI_DISCONNECT && wifi_can_disconnect(t))) {
-        int connect=a.id==SYSTEM_WIFI_CONNECT;
         struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
             .owner=t->wifi.owner,.generation=t->wifi.generation,
             .index=connect?t->wifi.row[t->wifi_table.body.selected].index:SRV_WIFI_NONE};
 #ifdef SRV_WIFI_JOIN_PSK
         if(connect && (t->wifi.flags&SRV_WIFI_PERSONAL) && !(t->wifi.row[request.index].flags&(SRV_WIFI_ROW_PROVISIONED|SRV_WIFI_ROW_SAVED))) {
-            if(t->wifi_join.select.owner)wifi_submit(t,0);
+            if(t->wifi_join.select.owner)wifi_submit(t,save || t->wifi_save);
             else {
+                t->wifi_save=save;
                 t->wifi_join.select=request;
                 tool_wifi_layout(t);
                 t->wifi_notice[0]=0;
@@ -534,6 +534,7 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
         desk_label_draw(c,(struct desk_rect){16,c->height-68,c->width-32,24},theme->body,state,theme->text);
         desk_label_draw(c,(struct desk_rect){16,c->height-40,c->width-32,24},theme->body,
             t->wifi_overflow?"63 characters maximum. Backspace to correct.":
+            t->wifi_save?"Enter saves and joins. Esc cancels.":
             t->wifi_join.length<8?"8 to 63 characters   Esc cancels":
             (t->wifi.flags&SRV_WIFI_PROFILES)?"Enter joins once. Save & join reconnects automatically.":"Enter to connect   Esc cancels",theme->muted);
         return;
@@ -542,6 +543,7 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
     const char *hint=(t->wifi.flags&SRV_WIFI_STORAGE_ERROR)?"Could not update saved networks. Check workspace or storage limit.":
         (t->wifi.flags&SRV_WIFI_REFRESH_PENDING)?"Updating networks…":scanning?"Networks will appear here automatically.":
         connection==SRV_WIFI_CLOSED?"Connection closed for this session.":
+        (t->wifi.flags&SRV_WIFI_PROFILES) && t->buttons[11].enabled?"Connect once or save for automatic connections.":
         connection==SRV_WIFI_DISCONNECTED?"Select the network to reconnect.":
         connection==SRV_WIFI_DISCONNECTING?"Finishing network activity.":
         connection?"":wifi_control(t)?"Select a network to connect.":"Refresh updates saved discovery results.";
