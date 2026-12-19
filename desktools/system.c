@@ -301,9 +301,33 @@ static void sensors_refresh(struct tool *t,int force) {
         count++;
     }
 #endif
-    desk_table_rows(&t->sensor_table,t->sensor_rows,count);
+    if(t->role!=DESK_APP_SETTINGS) desk_table_rows(&t->sensor_table,t->sensor_rows,count);
     if(force) desk_log("desktools: sensors-refresh valid=%d fresh=%d state=%u flags=%u samples=%llu fan-state=%u fan-fresh=%d fan-samples=%llu\n",
         t->thermal_valid,t->thermal_fresh,s.state,s.flags,(unsigned long long)s.samples,fan.state,t->smc_fresh,(unsigned long long)fan.samples);
+}
+/* Settings shares System's freshness checks. Only a new section changes layout. */
+int tool_settings_sensors(struct tool *t) {
+    if(t->settings_wifi || t->settings_page!=SETTINGS_DEVICES) return 0;
+    uint64_t now=srv_ticks();
+    if(t->battery_refresh_tick && now-t->battery_refresh_tick<100) return 0;
+    t->battery_refresh_tick=now;
+    static const unsigned rows[]={0,1,7,6};
+    char previous[4][64];
+    for(unsigned i=0;i<4;i++) memcpy(previous[i],t->sensor_values[rows[i]],64);
+    if(srv_battery_status(&t->battery)) t->battery=(struct srv_battery_status){0};
+    sensors_refresh(t,0);
+    struct desk_battery_view view=desk_battery_view(&t->battery);
+    snprintf(t->sensor_values[6],64,"%s",view.fresh?view.label:"Not available");
+    if(!t->device_sensors) {
+        if(!t->thermal_fresh && !t->smc_fresh && !view.fresh) return 0;
+        t->device_sensors=1;
+        t->window.dirty=1;
+        desk_log("desktools: settings-sensors cpu=%d fan=%d battery=%d\n",t->thermal_fresh,t->smc_fresh,view.fresh);
+        return 1;
+    }
+    for(unsigned i=0;i<4;i++)
+        if(strcmp(previous[i],t->sensor_values[rows[i]])) t->window.dirty=1;
+    return 0;
 }
 static void battery_refresh(struct tool *t,int force) {
     uint64_t now=srv_ticks();if(!force && now-t->battery_refresh_tick<25)return;

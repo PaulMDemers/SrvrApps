@@ -658,7 +658,7 @@ void tool_settings_layout(struct tool *t) {
         [SETTINGS_APPEARANCE]=appearance.scale+76,
         [SETTINGS_WALLPAPER]=wallpaper_grid_top(t)+((wallpapers+columns-1)/columns)*(wallpaper_card_height(t)+WALLPAPER_GAP)+custom_rows*WALLPAPER_REMOVE_ROW,
         [SETTINGS_GENERAL]=366,
-        [SETTINGS_DEVICES]=(DEVICES_DISPLAY+(t->key_light_state?40:0))+218,
+        [SETTINGS_DEVICES]=(DEVICES_DISPLAY+(t->key_light_state?40:0))+218+(t->device_sensors?176:0),
         [SETTINGS_USERS]=214
     };
     int old_limit=desk_scrollbar_limit(&t->settings_scroll);
@@ -794,6 +794,17 @@ static void devices_draw(struct tool *t,struct desk_canvas *c,const struct desk_
     desk_label_draw(c,(struct desk_rect){24,display+152,c->width-64,28},theme->body,label,theme->muted);
     if(t->display_ready && t->display_selection_dirty && !display_selection_fits(t))
         desk_label_draw(c,(struct desk_rect){24,display+184,c->width-64,28},theme->body,"This scale needs a higher resolution.",theme->muted);
+    if(t->device_sensors) {
+        static const char *labels[]={"CPU core","Package","Fan","Battery"};
+        static const unsigned rows[]={0,1,7,6};
+        int y=display+218,width=c->width-64,col=width*2/5;
+        desk_label_draw(c,(struct desk_rect){24,y,width,28},theme->body,"Power and sensors",theme->text);
+        for(int i=0;i<4;i++) {
+            y+=32;
+            desk_label_ellipsis(c,(struct desk_rect){24,y,col-4,28},theme->body,labels[i],theme->muted);
+            desk_label_ellipsis(c,(struct desk_rect){24+col,y,width-col,28},theme->body,t->sensor_values[rows[i]],theme->text);
+        }
+    }
 }
 
 static void users_draw(const struct tool *t,struct desk_canvas *c,const struct desk_theme *theme,int top) {
