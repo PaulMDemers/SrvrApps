@@ -368,7 +368,10 @@ int main(int argc,char **argv) {
     tool_timing_end(t->role,t->window.window,"role-init",timing);
     while(!t->quit && !t->window.failed && !t->window.closed) {
         if(t->settings_wifi) tool_wifi_tick(t,(uint64_t)srv_monotonic_us());
-        else if(t->role==DESK_APP_SETTINGS) tool_settings_tick(t);
+        else if(t->role==DESK_APP_SETTINGS) {
+            tool_settings_tick(t);
+            if(tool_settings_sensors(t)) tool_layout(t);
+        }
         if(desk_clipboard_tick(&t->clip,srv_ticks())<0) tool_clipboard_result(t,-1);
         for(unsigned n=0;n<32;n++) {
             struct desk_packet p;int r=desk_app_poll(&t->window,&p);

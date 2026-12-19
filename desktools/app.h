@@ -212,7 +212,7 @@ struct tool {
     struct desk_table_row sensor_rows[10];
     char sensor_values[10][64];
     struct srv_thermal_status thermal;
-    int thermal_valid,thermal_fresh,smc_fresh;
+    int thermal_valid,thermal_fresh,smc_fresh,device_sensors;
     int process_count,system_paused,system_memory_valid;
     struct desk_list_item items[DESK_FILE_ENTRIES];
     struct desk_file_entry entries[DESK_FILE_ENTRIES];
@@ -252,6 +252,7 @@ void tool_system_refresh(struct tool *tool,int force);
 void tool_system_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_system_action(struct tool *tool,struct desk_action action);
 void tool_settings_tick(struct tool *t);
+int tool_settings_sensors(struct tool *t);
 void tool_settings_audio(struct tool *t,const struct desk_packet *p);
 void tool_settings_display(struct tool *t,const struct desk_packet *p);
 void tool_settings_brightness(struct tool *t,const struct desk_packet *p);
