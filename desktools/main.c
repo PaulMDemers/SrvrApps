@@ -1,3 +1,4 @@
+#include <srvros/desk_draw_timing.h>
 #include <srvros/app_bundle.h>
 #include "app.h"
 #include "runtime.h"
@@ -285,10 +286,14 @@ void tool_runtime_draw(struct tool *t) {
     if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-controls");tool_timing_end(t->role,t->window.window,"first-controls",at);}
     struct desk_canvas c;if(desk_app_canvas(&t->window,&c)==1) {
         if(first) {at=tool_timing_begin(t->role,t->window.window,"first-draw");tool_phase_begin(&phase);}
+        static struct desk_draw_timing timing;
+        long start=t->role==DESK_APP_TEXT?desk_draw_start(&timing):-1;
         draw(t,&c);
+        long drawn=start>=0?srv_monotonic_us():-1;
         if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-draw");tool_timing_end(t->role,t->window.window,"first-draw",at);}
         if(first) {at=tool_timing_begin(t->role,t->window.window,"first-present");tool_phase_begin(&phase);}
         int published=desk_app_present(&t->window);
+        desk_draw_finish(&timing,"text",start,drawn,c.width,c.height);
         if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-present");tool_timing_end(t->role,t->window.window,"first-present",at);}
         if(first && published==1)tool_timing_event(t->role,t->window.window,"first-publish");
     }
