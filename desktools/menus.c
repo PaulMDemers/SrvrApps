@@ -24,7 +24,7 @@ static unsigned files_commands(const struct tool *t,struct desk_command commands
         {MENU_QUIT,0,0x14,SRV_KEY_CTRL,"Quit Files","Ctrl-Q"},
         {TOOL_OPEN_WITH,tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED,0x12,SRV_KEY_CTRL|SRV_KEY_SHIFT,"Open With…","Ctrl-Shift-O"},
         {TOOL_COPY_TO,tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED,0x06,SRV_KEY_CTRL|SRV_KEY_SHIFT,"Copy to…","Ctrl-Shift-C"},
-        {TOOL_MOVE_TO,tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED,0x10,SRV_KEY_CTRL|SRV_KEY_SHIFT,"Move to…","Ctrl-Shift-M"}};
+        {TOOL_MOVE_TO,!tool_files_on_ssd(t) && tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED,0x10,SRV_KEY_CTRL|SRV_KEY_SHIFT,"Move to…","Ctrl-Shift-M"}};
     memcpy(commands,values,sizeof(values));return 6;
 }
 static unsigned standard_commands(const struct tool *t,struct desk_command commands[7]) {
@@ -94,10 +94,11 @@ void tool_menu_refresh(struct tool *t) {
             struct desk_command open_commands[7];files_commands(t,open_commands);
             desk_command_menu(&open_commands[3],&items[count++]);
             desk_command_menu(&open_commands[4],&items[count++]);desk_command_menu(&open_commands[5],&items[count++]);
-            append(items,&count,MENU_NEW_FOLDER,"New folder…",NULL,busy);
+            append(items,&count,MENU_NEW_FOLDER,"New folder…",NULL,tool_files_on_ssd(t)?DESK_MENU_DISABLED:busy);
             unsigned selected=busy|(t->table.body.selected<0?DESK_MENU_DISABLED:0);
             append(items,&count,TOOL_INFO,"Information…","Ctrl-I",selected);
             append(items,&count,TOOL_COPY_PATH,"Copy path",NULL,selected|(t->clip.mode?DESK_MENU_DISABLED:0));
+            if(tool_files_on_ssd(t))selected|=DESK_MENU_DISABLED;
             append(items,&count,TOOL_RENAME,"Rename…","F2",selected);
             append(items,&count,TOOL_DUPLICATE,"Duplicate…",NULL,selected);
             append(items,&count,TOOL_DELETE,"Delete…","Delete",selected);
@@ -240,14 +241,15 @@ void tool_context_open(struct tool *t,int x,int y,int keyboard) {
         append(items,&count,TOOL_OPEN_WITH,"Open With…","Ctrl-Shift-O",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         if(tool_files_wallpaper_enabled(t)) append(items,&count,TOOL_SET_WALLPAPER,"Set as Wallpaper",NULL,0);
         append(items,&count,TOOL_COPY_TO,"Copy to…","Ctrl-Shift-C",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
-        append(items,&count,TOOL_MOVE_TO,"Move to…","Ctrl-Shift-M",tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
+        append(items,&count,TOOL_MOVE_TO,"Move to…","Ctrl-Shift-M",!tool_files_on_ssd(t) && tool_files_open_with_enabled(t)?0:DESK_MENU_DISABLED);
         append(items,&count,TOOL_INFO,"Information…","Ctrl-I",disabled);
         append(items,&count,TOOL_COPY_PATH,"Copy path",NULL,disabled|(t->clip.mode?DESK_MENU_DISABLED:0));
+        if(tool_files_on_ssd(t))disabled|=DESK_MENU_DISABLED;
         append(items,&count,TOOL_RENAME,"Rename…","F2",disabled);
         append(items,&count,TOOL_DUPLICATE,"Duplicate…",NULL,disabled|(selected && t->entries[index].directory?DESK_MENU_DISABLED:0));
         append(items,&count,TOOL_DELETE,"Delete…","Delete",disabled);
         append(items,&count,0,"",NULL,DESK_MENU_SEPARATOR);
-        append(items,&count,MENU_NEW_FOLDER,"New folder…",NULL,0);append(items,&count,TOOL_REFRESH,"Refresh","Ctrl-R",0);
+        append(items,&count,MENU_NEW_FOLDER,"New folder…",NULL,tool_files_on_ssd(t)?DESK_MENU_DISABLED:0);append(items,&count,TOOL_REFRESH,"Refresh","Ctrl-R",0);
     } else {
         struct desk_edit *e=edit_target(t,&target);if(!e) return;
         struct desk_text_buffer *text=e->text;unsigned selection=text->caret==text->anchor?DESK_MENU_DISABLED:0,busy=t->clip.mode?DESK_MENU_DISABLED:0;

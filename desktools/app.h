@@ -1,5 +1,6 @@
 #ifndef DESKTOOLS_APP_H
 #define DESKTOOLS_APP_H
+#include <string.h>
 #include <srvros/desk_app.h>
 #include <srvros/desk_theme_preferences.h>
 #include <srvros/desk_ui.h>
@@ -53,7 +54,7 @@ enum {
     CALC_PREVIOUS_BYTE, CALC_NEXT_BYTE, CALC_CATEGORY, CALC_FROM, CALC_TO, CALC_SWAP,
     CALC_HEX_FIRST=650, CALC_BIT_FIRST=670
 };
-enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT, TOOL_USB_OPEN, TOOL_USB_EJECT, TOOL_USB_NEXT };
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT, TOOL_USB_OPEN, TOOL_USB_EJECT, TOOL_USB_NEXT, TOOL_SSD, TOOL_PAGE_BACK, TOOL_PAGE_NEXT };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
 #define CALC_RESULT_BYTES 72
@@ -79,7 +80,7 @@ struct calc_draft {
 };
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
 #define TOOL_HISTORY 24
-struct tool_location { char path[DESK_FILE_PATH];uint64_t selected;int scroll; };
+struct tool_location { char path[DESK_FILE_PATH];uint64_t selected;int scroll;unsigned offset; };
 struct tool {
     int role,quit,worker_ready,modal,pending,closing,body_size,title_dirty,new_window;
     struct desk_app window;
@@ -218,6 +219,8 @@ struct tool {
     struct desk_file_entry entries[DESK_FILE_ENTRIES];
     char details[DESK_FILE_ENTRIES][32],file_dates[DESK_FILE_ENTRIES][24];
     int file_count;
+    unsigned file_offset,file_pending_offset;
+    int file_more,ssd_present,ssd_navigation;
     struct tool_location locations[TOOL_HISTORY];
     int location_count,location_index,location_pending;
     struct desk_file_job job;
@@ -286,6 +289,9 @@ void tool_menu_refresh(struct tool *tool);
 void tool_menu_action(struct tool *tool,unsigned id);
 void tool_dispatch(struct tool *tool,struct desk_action action);
 /* Selection state shared by menu/shortcut/context presentation. */
+static inline int tool_files_on_ssd(const struct tool *t) {
+    return t->ssd_present && (!strcmp(t->saved_path,"/ssd") || !strncmp(t->saved_path,"/ssd/",5));
+}
 static inline int tool_files_open_with_enabled(const struct tool *t) {
     int i=t->table.body.selected;
     return !t->job.busy && !t->modal && !t->prompt_mode && !t->picker_mode && !t->info_mode &&
