@@ -1,5 +1,6 @@
 #ifndef DESKTOOLS_APP_H
 #define DESKTOOLS_APP_H
+#include <string.h>
 #include <srvros/desk_app.h>
 #include <srvros/desk_theme_preferences.h>
 #include <srvros/desk_ui.h>
@@ -278,6 +279,9 @@ void tool_menu_refresh(struct tool *tool);
 void tool_menu_action(struct tool *tool,unsigned id);
 void tool_dispatch(struct tool *tool,struct desk_action action);
 /* Selection state shared by menu/shortcut/context presentation. */
+static inline int tool_files_on_ssd(const struct tool *t) {
+    return t->ssd_present && (!strcmp(t->saved_path,"/ssd") || !strncmp(t->saved_path,"/ssd/",5));
+}
 static inline int tool_files_open_with_enabled(const struct tool *t) {
     int i=t->table.body.selected;
     return !t->job.busy && !t->modal && !t->prompt_mode && !t->picker_mode && !t->info_mode &&

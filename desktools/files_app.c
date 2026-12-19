@@ -192,7 +192,7 @@ void tool_files_layout(struct tool *t) {
     desk_button_configure(&t->buttons[1],w>=324?(struct desk_rect){236,16,72,28}:(struct desk_rect){0},!busy && w>=324);
     desk_button_configure(&t->buttons[2],w>=420?(struct desk_rect){316,16,88,28}:(struct desk_rect){0},!busy && w>=420);
     for(int i=0;i<3;i++) { int x[]={412,500,612},width[]={80,104,80};
-        desk_button_configure(&t->buttons[4+i],w>=708?(struct desk_rect){x[i],16,width[i],28}:(struct desk_rect){0},!busy && w>=708 && t->table.body.selected>=0); }
+        desk_button_configure(&t->buttons[4+i],w>=708?(struct desk_rect){x[i],16,width[i],28}:(struct desk_rect){0},!busy && !tool_files_on_ssd(t) && w>=708 && t->table.body.selected>=0); }
     for(int i=0;i<3;i++) desk_button_configure(&t->buttons[9+i],sidebar?(struct desk_rect){24,134+i*40,116,30}:(struct desk_rect){0},!busy && sidebar);
     int show_ssd=sidebar && t->ssd_present;
     desk_button_configure(&t->buttons[18],show_ssd?(struct desk_rect){24,250,116,30}:(struct desk_rect){0},show_ssd && !busy);
@@ -224,8 +224,8 @@ void tool_files_layout(struct tool *t) {
                           !busy && t->file_more);
     if(paged)table_top+=36;
     desk_table_configure(&t->table,(struct desk_rect){left,table_top,w-left-16,h-88-table_top},!busy);
-    desk_edit_configure(&t->name,(struct desk_rect){left,h-76,w-left-140,34},&desk_font_16,!busy);
-    desk_button_configure(&t->buttons[3],(struct desk_rect){w-132,h-73,116,28},!busy);
+    desk_edit_configure(&t->name,(struct desk_rect){left,h-76,w-left-140,34},&desk_font_16,!busy && !tool_files_on_ssd(t));
+    desk_button_configure(&t->buttons[3],(struct desk_rect){w-132,h-73,116,28},!busy && !tool_files_on_ssd(t));
 }
 void tool_files_draw(struct tool *t,struct desk_canvas *c) {
     struct desk_theme resolved=desk_app_theme(&t->window);
@@ -277,7 +277,10 @@ void tool_files_init(struct tool *t,const char *path) {
     desk_text_buffer_set(&t->name_text,"New folder",10);
     t->sdxc_poll_tick=srv_ticks()-10;
     tool_files_media_tick(t);
-    list_directory(t,t->path_text.data);
+    if(path && !strcmp(path,"--ssd-places")) {
+        t->ssd_navigation=5;
+        tool_files_action(t,(struct desk_action){TOOL_SSD,DESK_WIDGET_ACTIVATED});
+    } else list_directory(t,t->path_text.data);
 }
 static int child_path(struct tool *t,const char *name,char path[DESK_FILE_PATH]) {
     return desk_path_join(path,DESK_FILE_PATH,t->saved_path,name);
@@ -408,13 +411,17 @@ void tool_files_dialog(struct tool *t,unsigned id) {
 void tool_files_action(struct tool *t,struct desk_action a) {
     if(t->job.busy || t->prompt_mode || t->modal || t->info_mode || t->picker_mode) return;
     if(a.id==TOOL_LIST && (a.flags&DESK_WIDGET_CHANGED)) {
-        for(int i=4;i<=6;i++) desk_button_configure(&t->buttons[i],t->buttons[i].frame,t->window.width>=708 && t->table.body.selected>=0);
+        for(int i=4;i<=6;i++) desk_button_configure(&t->buttons[i],t->buttons[i].frame,!tool_files_on_ssd(t) && t->window.width>=708 && t->table.body.selected>=0);
     }
     if(a.id==TOOL_LIST && (a.flags&DESK_TABLE_SORT)) {
         file_rows(t);desk_log("desktools: files-sort column=%d descending=%d\n",t->table.sort_column,t->table.descending);return;
     }
     if(a.id==TOOL_PATH && (a.flags&DESK_EDIT_SUBMIT)) { list_directory(t,t->path_text.data);return; }
     if(!(a.flags&DESK_WIDGET_ACTIVATED) && !(a.id==TOOL_NAME && (a.flags&DESK_EDIT_SUBMIT))) return;
+    if(tool_files_on_ssd(t) && (a.id==TOOL_RENAME || a.id==TOOL_DUPLICATE || a.id==TOOL_DELETE ||
+        a.id==TOOL_MOVE_TO || a.id==TOOL_MKDIR || a.id==TOOL_NAME)) {
+        tool_status(t,"Internal SSD is read-only. Use Copy to for a writable location.");return;
+    }
     if(a.id==TOOL_SSD && t->ssd_present) {list_directory(t,"/ssd");return;}
     if(a.id==TOOL_PAGE_BACK || a.id==TOOL_PAGE_NEXT) {
         unsigned offset=t->file_offset;
@@ -559,10 +566,11 @@ void tool_files_finish(struct tool *t,int result) {
         t->file_select_name[0]=0;
     }
     tool_layout(t);desk_ui_focus(&t->ui,TOOL_LIST);
-    snprintf(t->status,sizeof(t->status),"%u items%s%s%s",(unsigned)count,t->job.response.truncated?" · Limited listing":"",
+    const char *volume=tool_files_on_ssd(t)?"Read-only SSD   ":"";
+    snprintf(t->status,sizeof(t->status),"%s%u items%s%s%s",volume,(unsigned)count,t->job.response.truncated?" · Limited listing":"",
         t->file_notice[0]?" · ":"",t->file_notice);t->file_notice[0]=0;
     if(t->file_offset || t->file_more)
-        snprintf(t->status,sizeof(t->status),"Page %u   %u items   Sorted within this page",1+t->file_offset/DESK_FILE_ENTRIES,(unsigned)count);
+        snprintf(t->status,sizeof(t->status),"%sPage %u   %u items   Sorted within this page",volume,1+t->file_offset/DESK_FILE_ENTRIES,(unsigned)count);
     t->window.dirty=1;
     if(t->closing) { t->quit=1;return; }
     /* Exercise the same controls and document dispatch as attended use.
@@ -575,11 +583,16 @@ void tool_files_finish(struct tool *t,int result) {
     } else if(t->ssd_navigation==2 && t->file_offset==DESK_FILE_ENTRIES && count>0) {
         t->ssd_navigation=3;
         tool_files_action(t,(struct desk_action){TOOL_UP,DESK_WIDGET_ACTIVATED});
-    } else if(t->ssd_navigation==3 || t->ssd_navigation==4) {
-        int folder=t->ssd_navigation==3;
-        const char *name=folder?"common-licenses":"LGPL";
+    } else if(t->ssd_navigation>=3 && t->ssd_navigation<=7) {
+        /* Steps 5..7 enter through Places and walk to the paged listing.
+         * Steps 1..4 are shared with the original direct-path test. */
+        static const char *const names[]={"common-licenses","LGPL","usr","share","doc"};
+        static const int next[]={4,0,6,7,1};
+        int folder=t->ssd_navigation!=4;
+        const char *name=names[t->ssd_navigation-3];
+        if(!tool_files_on_ssd(t) || t->buttons[3].enabled)return;
         for(int i=0;i<count;i++) if(!!t->entries[i].directory==folder && !strcmp(t->entries[i].name,name)) {
-            t->ssd_navigation=folder?4:0;
+            t->ssd_navigation=next[t->ssd_navigation-3];
             desk_list_select(&t->table.body,i);
             tool_files_action(t,(struct desk_action){TOOL_LIST,DESK_WIDGET_ACTIVATED});
             return;
