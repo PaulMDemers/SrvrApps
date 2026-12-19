@@ -1,3 +1,4 @@
+#include <srvros/desk_draw_timing.h>
 #include <srvros/app_bundle.h>
 #include "app.h"
 #include "runtime.h"
@@ -70,6 +71,7 @@ void tool_dispatch(struct tool *t,struct desk_action a) {
     else if(t->role==DESK_APP_SYSTEM) tool_system_action(t,a);
 }
 static void key(struct tool *t,const struct srv_key_event *k) {
+    if(tool_wifi_key(t,k))return;
     if(tool_command_key(t,k))return;
     if(t->info_mode) { tool_files_info_key(t,k);return; }
     if(desk_popup_active(&t->context)) { tool_context_result(t,desk_popup_key(&t->context,k));return; }
@@ -207,7 +209,7 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
     } else if(p.type==DESK_CONTEXT) tool_context_open(t,p.x,p.y,p.value!=0);
     else if(p.type==DESK_FOCUS) {
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && p.value) t->brightness_refresh=1;
-        if(!p.value) desk_popup_cancel(&t->context);
+        if(!p.value) { tool_wifi_cancel(t);desk_popup_cancel(&t->context); }
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && !p.value) tool_settings_pointer(t,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL});
         if(t->info_mode) desk_ui_window_focus(&t->info_ui,p.value!=0);else if(t->prompt_mode) desk_prompt_focus(&t->prompt,p.value!=0);else if(t->picker_mode) desk_picker_focus(&t->picker,p.value!=0);else if(t->modal) desk_dialog_focus(&t->dialog,p.value!=0);else tool_content_focus(t,p.value!=0);t->window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) tool_menu_action(t,p.value);
@@ -284,10 +286,14 @@ void tool_runtime_draw(struct tool *t) {
     if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-controls");tool_timing_end(t->role,t->window.window,"first-controls",at);}
     struct desk_canvas c;if(desk_app_canvas(&t->window,&c)==1) {
         if(first) {at=tool_timing_begin(t->role,t->window.window,"first-draw");tool_phase_begin(&phase);}
+        static struct desk_draw_timing timing;
+        long start=t->role==DESK_APP_TEXT?desk_draw_start(&timing):-1;
         draw(t,&c);
+        long drawn=start>=0?srv_monotonic_us():-1;
         if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-draw");tool_timing_end(t->role,t->window.window,"first-draw",at);}
         if(first) {at=tool_timing_begin(t->role,t->window.window,"first-present");tool_phase_begin(&phase);}
         int published=desk_app_present(&t->window);
+        desk_draw_finish(&timing,"text",start,drawn,c.width,c.height);
         if(first) {tool_phase_end(&phase,t->role,t->window.window,"first-present");tool_timing_end(t->role,t->window.window,"first-present",at);}
         if(first && published==1)tool_timing_event(t->role,t->window.window,"first-publish");
     }
@@ -366,9 +372,11 @@ int main(int argc,char **argv) {
     }
     tool_timing_end(t->role,t->window.window,"role-init",timing);
     while(!t->quit && !t->window.failed && !t->window.closed) {
-        if(t->settings_wifi && srv_ticks()-t->refresh_tick>=100) {
-            t->refresh_tick=srv_ticks();tool_wifi_refresh(t);
-        } else if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_tick(t);
+        if(t->settings_wifi) tool_wifi_tick(t,(uint64_t)srv_monotonic_us());
+        else if(t->role==DESK_APP_SETTINGS) {
+            tool_settings_tick(t);
+            if(tool_settings_sensors(t)) tool_layout(t);
+        }
         if(desk_clipboard_tick(&t->clip,srv_ticks())<0) tool_clipboard_result(t,-1);
         for(unsigned n=0;n<32;n++) {
             struct desk_packet p;int r=desk_app_poll(&t->window,&p);
@@ -406,12 +414,15 @@ int main(int argc,char **argv) {
            t->job.busy || t->clip.mode || t->title_dirty || desk_app_wait(&t->window,10)<0)
             srv_sleep_ticks(1);
     }
+    if(t->settings_wifi)
+        desk_log("desktools: wifi-draw scanning=%u connected=%u\n",t->wifi_scan_draws,t->wifi_connected_draws);
     if(coexist) {
         for(unsigned i=0;i<captured;i++) capture_print("checkpoint",capture_states[i]);
         capture_print("final",capture_state(t,t->window.input_serial));
         desk_log("text-coexist: file_worker=%s checkpoints=%u\n",file_capture?(t->worker_ready?"enabled":"MISSING"):(t->worker_ready?"UNEXPECTED":"disabled"),captured);
         if(file_capture) { if(!tool_file_capture_report() || tool_file_capture_cycles()!=5 || tool_file_capture_busy()) t->window.failed=1; }
     }
+    tool_wifi_cancel(t);
     tool_timing_event(t->role,t->window.window,"loop-exit");
     if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_close(t);
     timing=tool_timing_begin(t->role,t->window.window,"history-free");

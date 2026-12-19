@@ -50,6 +50,13 @@ the drive. Check `build/review/usb-hotplug/reopened.png` for the folder.
 Use the insertion generation from the displayed row when requesting eject.
 A table slot alone can already belong to another drive.
 
+To test Power and sensors, run `make test-settings test-system`. In
+Settings > Devices, scroll below Display. The section appears once the
+kernel supplies a fresh reading. It shares System's cached readings and
+freshness checks. Stale readings should become unavailable without moving
+the controls or changing the scroll range. Also check the narrow window
+and the dedicated Wi-Fi view, which has no sensor section.
+
 ## Decide where the change belongs
 
 - Put application behavior and its UI in SrvrApps. Use the existing model,

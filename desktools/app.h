@@ -24,7 +24,7 @@
 enum tool_action { TOOL_NEW=1,TOOL_OPEN,TOOL_SAVE,TOOL_PATH,TOOL_BODY,TOOL_UP,TOOL_REFRESH,TOOL_MKDIR,TOOL_LIST,TOOL_NAME,TOOL_PICK_LOCATION,TOOL_PICK_NAME,TOOL_RENAME,TOOL_DUPLICATE,TOOL_DELETE,TOOL_PROMPT,TOOL_BACK,TOOL_FORWARD,TOOL_HOME,TOOL_VOLUME,TOOL_ROOT,TOOL_FIND,TOOL_FIND_NEXT,TOOL_FIND_PREVIOUS,TOOL_FIND_QUERY,TOOL_FIND_CLOSE,TOOL_INFO,TOOL_COPY_PATH,TOOL_REPLACE,TOOL_REPLACEMENT,TOOL_OPEN_WITH,TOOL_COPY_TO,TOOL_MOVE_TO,TOOL_SHOW_CONTENTS };
 #define TOOL_OPEN_WITH_CHOICE_BASE 1100u
 #define TOOL_SET_WALLPAPER 1130u
-enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT };
+enum { SYSTEM_TABLE=40,SYSTEM_PAUSE,SYSTEM_REFRESH,SYSTEM_TABS,SYSTEM_NETWORK_TABLE,SYSTEM_PROCESSES,SYSTEM_NETWORK,SYSTEM_DIAGNOSTICS,SYSTEM_DEVICES,SYSTEM_DEVICE_TABLE,SYSTEM_SENSORS,SYSTEM_SENSOR_TABLE,SYSTEM_BATTERY_START,SYSTEM_BATTERY_STOP,SYSTEM_WIFI,SYSTEM_WIFI_TABLE,SYSTEM_WIFI_SELECT,SYSTEM_WIFI_ADAPTER,SYSTEM_WIFI_CONNECT,SYSTEM_WIFI_DISCONNECT,SYSTEM_WIFI_RESCAN,SYSTEM_WIFI_FORGET,SYSTEM_WIFI_SAVE };
 enum { SETTINGS_POINTER_SPEED=100,SETTINGS_POINTER_ACCELERATION,SETTINGS_BRIGHTNESS,SETTINGS_DISABLE_WHILE_TYPING,SETTINGS_TAP_CLICK,SETTINGS_TWO_FINGER_TAP,SETTINGS_AUDIO_VOLUME,SETTINGS_AUDIO_SPEAKERS,SETTINGS_AUDIO_HEADPHONES,SETTINGS_AUDIO_TEST,SETTINGS_AUDIO_STOP,SETTINGS_KEY_LIGHT };
 enum { SETTINGS_CURSOR_ICON=120,SETTINGS_CURSOR_SCALE=SETTINGS_CURSOR_ICON+DESK_CURSOR_ICON_COUNT };
 enum { SETTINGS_DISPLAY_MODE=200,SETTINGS_DISPLAY_SCALE,SETTINGS_DISPLAY_APPLY,SETTINGS_DISPLAY_KEEP,SETTINGS_DISPLAY_REVERT,SETTINGS_WIFI };
@@ -194,6 +194,12 @@ struct tool {
     char wifi_values[SRV_WIFI_ROWS][3][40];
     char wifi_notice[160];
     int wifi_valid, settings_wifi;
+#ifdef SRV_WIFI_JOIN_PSK
+    struct srv_wifi_join wifi_join;
+    int wifi_overflow,wifi_save;
+#endif
+    uint64_t wifi_next_us;
+    unsigned wifi_scan_draws,wifi_connected_draws;
     struct desk_table device_table;
     struct desk_table_row device_rows[160];
     char device_values[160][4][64];
@@ -207,7 +213,7 @@ struct tool {
     struct desk_table_row sensor_rows[10];
     char sensor_values[10][64];
     struct srv_thermal_status thermal;
-    int thermal_valid,thermal_fresh,smc_fresh;
+    int thermal_valid,thermal_fresh,smc_fresh,device_sensors;
     int process_count,system_paused,system_memory_valid;
     struct desk_list_item items[DESK_FILE_ENTRIES];
     struct desk_file_entry entries[DESK_FILE_ENTRIES];
@@ -238,6 +244,9 @@ void tool_battery_capture_tick(struct tool *tool);
 void tool_wifi_init(struct tool *tool);
 void tool_wifi_layout(struct tool *tool);
 void tool_wifi_refresh(struct tool *tool);
+void tool_wifi_cancel(struct tool *tool);
+int tool_wifi_key(struct tool *tool,const struct srv_key_event *key);
+void tool_wifi_tick(struct tool *tool,uint64_t now);
 void tool_wifi_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_wifi_action(struct tool *tool,struct desk_action action);
 void tool_system_init(struct tool *tool);
@@ -246,6 +255,7 @@ void tool_system_refresh(struct tool *tool,int force);
 void tool_system_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_system_action(struct tool *tool,struct desk_action action);
 void tool_settings_tick(struct tool *t);
+int tool_settings_sensors(struct tool *t);
 void tool_settings_audio(struct tool *t,const struct desk_packet *p);
 void tool_settings_display(struct tool *t,const struct desk_packet *p);
 void tool_settings_brightness(struct tool *t,const struct desk_packet *p);
