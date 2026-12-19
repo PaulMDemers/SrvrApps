@@ -1,3 +1,4 @@
+#include <srvros/desk_draw_timing.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_theme_preferences.h>
 #include "content.h"
@@ -188,6 +189,7 @@ static void initialize(void) {
     desk_ui_add(&app.ui,HELP_DOCUMENT,DESK_CONTROL_DOCUMENT,&app.document,NULL);
 }
 int main(int argc,char **argv) {
+    struct desk_draw_timing timing={0};
     initialize();
     if(desk_app_open(&app.window,"Help",760,540)) return 1;
     visit(help_topic_alias(srv_bundle_launch_argument(argc,argv,"help"))->id);
@@ -214,7 +216,13 @@ int main(int argc,char **argv) {
         }
         if(app.quit || app.window.closed || app.window.failed) break;
         if(app.title_dirty) { char title[88];snprintf(title,sizeof(title),"Help — %s",app.page->title);if(!desk_app_title(&app.window,title)) app.title_dirty=0; }
-        menus();struct desk_canvas canvas;if(desk_app_canvas(&app.window,&canvas)==1) { draw(&canvas);desk_app_present(&app.window); }
+        menus();struct desk_canvas canvas;if(desk_app_canvas(&app.window,&canvas)==1) {
+            long start=desk_draw_start(&timing);
+            draw(&canvas);
+            long drawn=start>=0?srv_monotonic_us():-1;
+            desk_app_present(&app.window);
+            desk_draw_finish(&timing,"help",start,drawn,canvas.width,canvas.height);
+        }
         srv_sleep_ticks(1);
     }
     desk_app_close(&app.window);desk_log("deskhelp: exited failure=%d\n",app.window.failed);return app.window.failed?1:0;
