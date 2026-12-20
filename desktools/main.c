@@ -303,6 +303,7 @@ int tool_wait_capture(void);
 int tool_multi_capture(void);
 int tool_growth_capture(void);
 int tool_chooser_capture(void);
+int air62_diagnostics(void);
 int main(int argc,char **argv) {
     /* The bundle filenames select roles within the shared executable. */
     const char *entry=argc>0?srv_bundle_entry_name(argv[0]):"";
@@ -323,6 +324,7 @@ int main(int argc,char **argv) {
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--window-growth-capture"))return tool_growth_capture();
     struct tool *t=&app;t->role=DESK_APP_TEXT;t->body_size=16;t->title_dirty=1;
     if(argc>1) {unsigned role=desk_application_for_role("/fat/bin/desktools",argv[1]);if(role)t->role=role;}
+    if(t->role==DESK_APP_SYSTEM && argc==3 && !strcmp(argv[2],"--air62-checks"))return air62_diagnostics();
     tool_timing_event(t->role,0,"main-entry");
     int controls_cancel=t->role==DESK_APP_TEXT && argc==3 && !strcmp(argv[2],"--coexist-control-files-cancel");
     int controls_files=controls_cancel || (t->role==DESK_APP_TEXT && argc==3 && !strcmp(argv[2],"--coexist-control-files"));
