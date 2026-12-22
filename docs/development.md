@@ -20,6 +20,23 @@ packet version in `shared/include/srvros/desktop_protocol.h`. Record the actual
 revisions used for validation. Follow the OS guide for
 [Apple Silicon builds](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/macos-development.md).
 
+## Build Sketch inside SrvrOS
+
+On the matched SrvrOS developer disk, open Terminal, change to
+`/fat/sdk/desksketch` and run `make open`. The
+[guest recipe](../desksketch/Makefile) compiles the existing C source, links
+the entry, copies the release manifest and welcome resource, and validates
+and launches the local `Sketch.app`. Run `make` alone for a build without a
+launch. From the host SrvrOS root, `make smoke-native-sketch` tests the
+workflow on a disposable disk.
+
+To use a guest-built compiler, first run `make` in `/fat/sdk/bootstrap`.
+Run `export CC_PREFIX=/fat/sdk/bootstrap/` in the same Terminal, then
+return to `/fat/sdk/desksketch` and run `make open`. Both compile and link
+commands use the selected compiler and its matching runtime. The host
+target `make smoke-native-bootstrap` tests this workflow after two
+compiler generations.
+
 ## Choose the checks
 
 | Area | Focused host targets from SrvrOS |
