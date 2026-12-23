@@ -1,12 +1,28 @@
 # SrvrApps
 
 This repository contains the native desktop applications Clock, Find Files,
-Help, Network Utility, Sketch, Terminal, the standard desktop tools (including
+Help, Network Utility, Profiles, Sketch, Terminal, the standard desktop tools (including
 Files, Text, Settings, System and Calculator), and Preview. The desktop shell,
 services, client runtime, operating system and command-line programs remain in
 SrvrOS; shared widgets live in SrvrUI.
 
-These applications are built in the SrvrOS source tree against its userspace
+## Windows and Linux
+
+Build all 13 desktop programs with [Visual Studio or MinGW64](docs/windows.md)
+or [Linux and WSLg](docs/linux.md). Both hosts use SrvrUI and SDL3. For a build
+excluding System, see the [development guide](docs/development.md).
+Start Help in the installed `bin` directory. Press F10 for menus or choose
+**Apps** to launch another installed tool. Text and Sketch have toolstrips that
+adapt to the available width. Preview has auto-hiding bottom controls.
+
+See the [desktop layout review](docs/desktop-layouts.md) for the control
+changes and automated checks. The [Sketch feature roadmap](docs/sketch-roadmap.md)
+and [Files icon grid plan](docs/files-icon-grid.md) track the first desktop
+milestones and proposed follow-up work.
+
+## SrvrOS
+
+The native applications are built in the SrvrOS source tree against its userspace
 SDK, desktop runtime, shared interfaces and SrvrUI. From the SrvrOS root, use
 `tools/host-env.sh make -j2 all` to build the system and `make test-desktop`
 for host desktop tests. See `docs/native-desktop.md` and

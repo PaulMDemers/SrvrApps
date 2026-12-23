@@ -1,5 +1,21 @@
 # Developing SrvrApps
 
+For the standalone SDL3 programs, follow the [Windows guide](windows.md) or
+[Linux guide](linux.md). To build and test a subset excluding System, configure
+using that guide, then run the following example. Replace `linux` with `vs`
+or `mingw` on Windows.
+
+```sh
+cmake --build --preset linux --parallel 4 --target Clock Calculator Help Settings Text Files Find Profiles Terminal Preview Sketch Network
+ctest --preset linux -E '^System_'
+```
+
+The default build and install expect all 13 executables. For this subset, run
+the built applications from the build output directory and keep the executables
+and SDL runtime together.
+
+## SrvrOS build
+
 SrvrApps supplies native applications to [SrvrOS](https://github.com/PaulMDemers/SrvrOS).
 The OS owns the compiler, SDK, application runtime, image assembly and guest tests.
 Start with a recursive SrvrOS checkout, even when the change only touches an app.
