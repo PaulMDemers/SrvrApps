@@ -369,6 +369,15 @@ void tool_files_transfer_accept(struct tool *t,const char *folder) {
         t->transfer_action=0;t->transfer_folder[0]=0;
     }
 }
+/* The table clears pressed on release. Use the captured row before
+ * dispatching that event, never the row underneath the release point. */
+void tool_files_drop(struct tool *t,unsigned serial) {
+    if(!serial || !tool_files_open_with_enabled(t) || t->table.body.pressed!=t->table.body.selected)return;
+    char path[DESK_FILE_PATH];
+    if(child_path(t,t->entries[t->table.body.pressed].name,path) ||
+       desk_app_drop_document(&t->window,path,serial))
+        tool_status(t,"Could not send the file to the editor.");
+}
 static int profile_document_request(struct tool *t,const char *path,int choose) {
     struct srv_profile_session profile;
     if(!srv_profile_session_from_env(&profile) || !srv_profile_has_store(&profile))return 0;

@@ -230,6 +230,8 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
             if(e.pressed) { t->search_focus=desk_widget_contains(t->search.frame,e.x,e.y);tool_content_focus(t,t->window.focused); }
             if(t->search_focus) { tool_text_search_action(t,desk_searchbar_pointer(&t->search,e,srv_monotonic_us()));return; }
         }
+        if(t->role==DESK_APP_FILES && !p.value && p.serial)
+            tool_files_drop(t,(unsigned)p.serial);
         struct desk_action a=t->modal?desk_dialog_pointer(&t->dialog,e,srv_monotonic_us()):desk_ui_pointer(&t->ui,e,srv_monotonic_us());
         if(t->modal) { if(a.flags&DESK_WIDGET_REDRAW) t->window.dirty=1;if(a.flags&DESK_WIDGET_ACTIVATED) { if(t->role==DESK_APP_FILES) tool_files_dialog(t,a.id);else tool_text_dialog(t,a.id); } }
         else tool_dispatch(t,a);
