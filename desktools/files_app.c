@@ -375,6 +375,17 @@ static int profile_document_request(struct tool *t,const char *path,int choose) 
     if(desk_app_open_document(&t->window,path,choose))tool_status(t,"The desktop could not accept this file. Try again.");
     return 1;
 }
+/* The desktop advertises optional system handlers to legacy sessions in
+ * CONFIGURE.text. Only deskd resolves the actual bundles and opens them. */
+#define FILES_MORE_APPS 1005u
+static int more_apps(struct tool *t,const char *path) {
+    char extension[SRV_BUNDLE_EXTENSION],word[SRV_BUNDLE_EXTENSION+2];
+    const char *types=t->window.configure.text;
+    if(!*types || !memchr(types,0,sizeof(t->window.configure.text)) ||
+       !srv_bundle_document_extension(path,extension))return 0;
+    snprintf(word,sizeof(word)," %s ",extension);
+    return strstr(types,word)!=NULL;
+}
 static void open_with(struct tool *t) {
     if(!tool_files_open_with_enabled(t)) {tool_status(t,"Select a file first.");return;}
     char path[DESK_FILE_PATH];
@@ -388,6 +399,8 @@ static void open_with(struct tool *t) {
         choices[i+1].id=TOOL_OPEN_WITH_CHOICE_BASE+apps[i];choices[i+1].enabled=1;
         snprintf(choices[i+1].label,sizeof(choices[i+1].label),"%s",desk_application_info(apps[i])->title);
     }
+    if(count+1<DESK_DIALOG_CHOICES && more_apps(t,path))
+        choices[++count]=(struct desk_dialog_choice){FILES_MORE_APPS,"More apps…",1};
     char message[384];snprintf(message,sizeof(message),"Open %s with an application. %s is the default; this choice applies to this opening only.",t->entries[t->table.body.selected].name,desk_application_info(apps[0])->title);
     if(desk_dialog_open(&t->dialog,"Open With",message,choices,count+1,1003,choices[1].id))return;
     strcpy(t->file_source,path);t->modal=4;desk_popup_cancel(&t->context);
@@ -397,6 +410,11 @@ static void open_with(struct tool *t) {
 void tool_files_dialog(struct tool *t,unsigned id) {
     if(t->modal==4) {
         if(id==1003) {desk_log("desktools: open-with canceled path=%s\n",t->file_source);close_change(t);tool_status(t,"Opening canceled.");return;}
+        if(id==FILES_MORE_APPS && more_apps(t,t->file_source)) {
+            char path[DESK_FILE_PATH];strcpy(path,t->file_source);close_change(t);
+            if(desk_app_open_document(&t->window,path,1))tool_status(t,"The desktop could not accept this file. Try again.");
+            return;
+        }
         if(id<TOOL_OPEN_WITH_CHOICE_BASE)return;
         unsigned app=id-TOOL_OPEN_WITH_CHOICE_BASE;
         if(!desk_application_document_rank(app,t->file_source))return;
