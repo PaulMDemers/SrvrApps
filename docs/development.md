@@ -89,6 +89,12 @@ onto an open editor's content area. Press Escape to cancel before release.
 Run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops` to
 check both editors with mouse input and a disposable disk.
 
+To drag several files, focus the list and press Ctrl+Space on each row to
+toggle its mark. Drag one of the marked files onto an editor. Escape clears
+the marks. Refreshing, sorting or leaving the current page clears them too.
+Other Files commands still use the current row. Run the same smoke with
+`--drag-data` to test a two-file drop and selected text copies.
+
 To test removable drives, run `python3 tools/usb_hotplug_smoke.py --desktop`
 from a built SrvrOS checkout with the matching USB volume syscall. It opens
 Files, inserts a temporary exFAT drive, creates a folder, ejects and reconnects

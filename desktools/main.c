@@ -88,6 +88,11 @@ static void key(struct tool *t,const struct srv_key_event *k) {
         if(a.flags&DESK_WIDGET_ACTIVATED) { if(t->role==DESK_APP_FILES) tool_files_dialog(t,a.id);else tool_text_dialog(t,a.id); }
         return;
     }
+    if(t->role==DESK_APP_FILES && (k->flags&SRV_KEY_DOWN_EVENT) && !(k->flags&SRV_KEY_REPEAT)) {
+        if(k->usage==SRV_KEY_ESCAPE && t->mark_count) {tool_files_mark(t,1);return;}
+        if(k->usage==SRV_KEY_SPACE && (k->modifiers&SRV_KEY_CTRL) && !(k->modifiers&(SRV_KEY_SHIFT|SRV_KEY_ALT|SRV_KEY_META)) &&
+           t->ui.focus>=0 && t->ui.controls[t->ui.focus].id==TOOL_LIST) {tool_files_mark(t,0);return;}
+    }
     if((k->flags&SRV_KEY_DOWN_EVENT) && (k->modifiers&(SRV_KEY_CTRL|SRV_KEY_META))) {
         if(k->usage==0x1a) { if(t->role!=DESK_APP_TEXT)t->closing=1;return; }
         if(t->role==DESK_APP_FILES) {
