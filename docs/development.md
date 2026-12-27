@@ -76,6 +76,14 @@ exact executable. For example, Files, Text and Settings are roles in
 `/fat/bin/desktools`. Keep guest evidence in the OS checkout's ignored
 `build/review/` directory.
 
+Press Ctrl+Shift+O on a file to choose an application. In SrvrOS sessions
+with a persistent profile, **Always use** saves the choice by extension.
+Without a profile, **More apps…** appears when the desktop advertises
+additional editors for the extension. Choose one for this opening only.
+Run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents`
+from the OS checkout with the GTK and Qt desktop image. Repeat with
+`--documents` for a persistent profile on a temporary disk.
+
 To test removable drives, run `python3 tools/usb_hotplug_smoke.py --desktop`
 from a built SrvrOS checkout with the matching USB volume syscall. It opens
 Files, inserts a temporary exFAT drive, creates a folder, ejects and reconnects
