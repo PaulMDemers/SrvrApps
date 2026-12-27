@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <srvros/desk_log.h>
 #include <srvros/profile_session.h>
+#include <srvros/desktop_drop.h>
 
 static const struct desk_table_column file_columns[]={
     {"Name",0,0,1},{"Kind",80,0,1},{"Size",108,1,1},{"Modified UTC",176,0,1}
@@ -28,6 +29,8 @@ static int file_compare(const struct desk_file_entry *a,const struct desk_file_e
     return descending?-order:order;
 }
 static void file_rows(struct tool *t) {
+    /* Marks belong to this exact directory page and row order. */
+    memset(t->marked,0,sizeof(t->marked));t->mark_count=0;
     for(int i=1;i<t->file_count;i++) {
         struct desk_file_entry value=t->entries[i];int j=i;
         while(j>0 && file_compare(&t->entries[j-1],&value,t->table.sort_column,t->table.descending)>0) { t->entries[j]=t->entries[j-1];j--; }
@@ -369,14 +372,47 @@ void tool_files_transfer_accept(struct tool *t,const char *folder) {
         t->transfer_action=0;t->transfer_folder[0]=0;
     }
 }
-/* The table clears pressed on release. Use the captured row before
- * dispatching that event, never the row underneath the release point. */
+void tool_files_mark(struct tool *t,int clear) {
+    int selected=t->table.body.selected;
+    if(clear) {
+        for(int i=0;i<t->file_count;i++)if(t->marked[i]) {
+            t->marked[i]=0;t->table_rows[i].cells[1]="File";
+        }
+        t->mark_count=0;
+    } else {
+        if(!tool_files_open_with_enabled(t))return;
+        if(!t->marked[selected] && t->mark_count==DESK_DROP_MAX) {
+            tool_status(t,"Drag up to four files together.");return;
+        }
+        if(t->marked[selected])t->mark_count--;else t->mark_count++;
+        t->marked[selected]^=1;
+        t->table_rows[selected].cells[1]=t->marked[selected]?"Marked":"File";
+    }
+    t->window.dirty=1;
+    if(!t->mark_count)tool_status(t,"Drag selection cleared.");
+    else {
+        char status[96];
+        snprintf(status,sizeof(status),"%u marked for dragging. Esc clears the marks.",t->mark_count);
+        tool_status(t,status);
+    }
+}
+
+/* Capture the dragged row first, then the other marks in display order.
+ * Ordinary file commands continue to use only the current row. */
 void tool_files_drop(struct tool *t,unsigned serial) {
     if(!serial || !tool_files_open_with_enabled(t) || t->table.body.pressed!=t->table.body.selected)return;
-    char path[DESK_FILE_PATH];
-    if(child_path(t,t->entries[t->table.body.pressed].name,path) ||
-       desk_app_drop_document(&t->window,path,serial))
-        tool_status(t,"Could not send the file to the editor.");
+    unsigned count=1;
+    int row=t->table.body.pressed,indices[DESK_DROP_MAX]={row};
+    if(t->marked[row])for(int i=0;i<t->file_count && count<DESK_DROP_MAX;i++)
+        if(t->marked[i] && i!=row && !t->entries[i].directory)indices[count++]=i;
+    char paths[DESK_DROP_MAX][DESK_FILE_PATH];
+    for(unsigned i=0;i<count;i++)if(child_path(t,t->entries[indices[i]].name,paths[i])) {
+        tool_status(t,"A file path is too long to drop.");return;
+    }
+    for(unsigned i=0;i<count;i++)
+        if(desk_app_drop_document(&t->window,paths[i],serial|((count-i-1)<<DESK_DROP_SHIFT))) {
+            tool_status(t,"Could not send the files to the editor.");return;
+        }
 }
 static int profile_document_request(struct tool *t,const char *path,int choose) {
     struct srv_profile_session profile;

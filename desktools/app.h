@@ -219,6 +219,8 @@ struct tool {
     struct desk_file_entry entries[DESK_FILE_ENTRIES];
     char details[DESK_FILE_ENTRIES][32],file_dates[DESK_FILE_ENTRIES][24];
     int file_count;
+    unsigned char marked[DESK_FILE_ENTRIES];
+    unsigned mark_count;
     unsigned file_offset,file_pending_offset;
     int file_more,ssd_present,ssd_navigation;
     struct tool_location locations[TOOL_HISTORY];
@@ -330,6 +332,7 @@ void tool_files_info_key(struct tool *tool,const struct srv_key_event *key);
 void tool_files_info_finish(struct tool *tool,int result);
 void tool_files_copy_path(struct tool *tool);
 void tool_files_prompt(struct tool *tool,struct desk_action action);
+void tool_files_mark(struct tool *tool,int clear);
 void tool_files_drop(struct tool *tool,unsigned serial);
 void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
