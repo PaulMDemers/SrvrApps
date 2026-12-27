@@ -330,6 +330,7 @@ void tool_files_info_key(struct tool *tool,const struct srv_key_event *key);
 void tool_files_info_finish(struct tool *tool,int result);
 void tool_files_copy_path(struct tool *tool);
 void tool_files_prompt(struct tool *tool,struct desk_action action);
+void tool_files_drop(struct tool *tool,unsigned serial);
 void tool_files_dialog(struct tool *tool,unsigned id);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);

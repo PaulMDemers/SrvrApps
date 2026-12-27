@@ -84,6 +84,11 @@ Run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents`
 from the OS checkout with the GTK and Qt desktop image. Repeat with
 `--documents` for a persistent profile on a temporary disk.
 
+On a desktop with the GTK and Qt editors, drag a text file from Files
+onto an open editor's content area. Press Escape to cancel before release.
+Run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --drops` to
+check both editors with mouse input and a disposable disk.
+
 To test removable drives, run `python3 tools/usb_hotplug_smoke.py --desktop`
 from a built SrvrOS checkout with the matching USB volume syscall. It opens
 Files, inserts a temporary exFAT drive, creates a folder, ejects and reconnects
