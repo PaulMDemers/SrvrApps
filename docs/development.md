@@ -79,7 +79,11 @@ exact executable. For example, Files, Text and Settings are roles in
 Press Ctrl+Shift+O on a file to choose an application. In SrvrOS sessions
 with a persistent profile, **Always use** saves the choice by extension.
 Without a profile, **More apps…** appears when the desktop advertises
-additional editors for the extension. Choose one for this opening only.
+additional handlers for the extension. If the built-in choices already
+fill the dialog, Files opens the desktop chooser directly. A PNG on a
+desktop with the Qt media build offers Preview, Text and Image Viewer.
+Preview remains the default. Run the desktop toolkit smoke with
+`--viewer` to verify PNG opening and dragging on a disposable disk.
 Run `tools/host-env.sh python3 tools/desktop_toolkit_smoke.py --live-documents`
 from the OS checkout with the GTK and Qt desktop image. Repeat with
 `--documents` for a persistent profile on a temporary disk.
