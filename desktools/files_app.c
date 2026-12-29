@@ -411,7 +411,7 @@ void tool_files_drop(struct tool *t,unsigned serial) {
     }
     for(unsigned i=0;i<count;i++)
         if(desk_app_drop_document(&t->window,paths[i],serial|((count-i-1)<<DESK_DROP_SHIFT))) {
-            tool_status(t,"Could not send the files to the editor.");return;
+            tool_status(t,"Could not send the files to the application.");return;
         }
 }
 static int profile_document_request(struct tool *t,const char *path,int choose) {
@@ -438,13 +438,20 @@ static void open_with(struct tool *t) {
     if(profile_document_request(t,path,1))return;
     unsigned apps[DESK_DIALOG_CHOICES-1];
     unsigned count=desk_application_handlers(path,apps,DESK_DIALOG_CHOICES-1);
+    /* Keep every native choice when Cancel and the built-ins already
+     * fill the small dialog. The desktop resolves optional apps afresh. */
+    int extra=more_apps(t,path);
+    if(extra && count>=DESK_DIALOG_CHOICES-1) {
+        if(desk_app_open_document(&t->window,path,1))tool_status(t,"The desktop could not accept this file. Try again.");
+        return;
+    }
     if(!count || count>=DESK_DIALOG_CHOICES) {tool_status(t,"No application chooser is available for this file.");return;}
     struct desk_dialog_choice choices[DESK_DIALOG_CHOICES]={{1003,"Cancel",1}};
     for(unsigned i=0;i<count;i++) {
         choices[i+1].id=TOOL_OPEN_WITH_CHOICE_BASE+apps[i];choices[i+1].enabled=1;
         snprintf(choices[i+1].label,sizeof(choices[i+1].label),"%s",desk_application_info(apps[i])->title);
     }
-    if(count+1<DESK_DIALOG_CHOICES && more_apps(t,path))
+    if(extra)
         choices[++count]=(struct desk_dialog_choice){FILES_MORE_APPS,"More apps…",1};
     char message[384];snprintf(message,sizeof(message),"Open %s with an application. %s is the default; this choice applies to this opening only.",t->entries[t->table.body.selected].name,desk_application_info(apps[0])->title);
     if(desk_dialog_open(&t->dialog,"Open With",message,choices,count+1,1003,choices[1].id))return;
