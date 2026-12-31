@@ -80,8 +80,10 @@ static void layout(void) {
     desk_picker_configure(&app.picker,(struct desk_rect){0,0,w,h});
     app.window.dirty=1;
 }
-static void load_image(const char *path) {
+static void load_image(const char *path,struct desk_file_identity identity) {
     if(desk_image_job_start(&app.image_job,path,srv_ticks())) { status("The image could not be opened. Try again in a moment.");return; }
+    app.image_job.request.file.device=identity.device;
+    app.image_job.request.file.inode=identity.inode;
     snprintf(app.pending_path,sizeof(app.pending_path),"%s",path);status("Opening image…");layout();desk_ui_focus(&app.ui,VIEW_IMAGE);
     desk_log("deskview: loading path=%s\n",path);
 }
@@ -165,7 +167,7 @@ static void picker_action(struct desk_picker_result r) {
         picker_close();status("Open canceled. The current image was kept.");
         desk_log("deskview: picker canceled pending=%d retained=%d\n",app.chooser.pending,app.pixels!=NULL);
     }
-    else if(outcome==DESK_CHOOSER_ACCEPTED) { picker_close();load_image(selected.path); }
+    else if(outcome==DESK_CHOOSER_ACCEPTED) { picker_close();load_image(selected.path,selected.identity); }
     else if(r.operation==DESK_PICKER_BROWSE) { desk_picker_focus(&app.picker,app.window.focused);app.window.dirty=1; }
 }
 static void file_finish(int result) {
@@ -280,7 +282,7 @@ static int preview_event(void *context,struct desk_app *window,struct desk_packe
     if(p.type==DESK_OPEN_DOCUMENT) {desk_open_document_receive(&app.open_request,&p);return 0;}
     if(p.type==DESK_CONFIGURE) {
         layout();desk_ui_focus(&app.ui,VIEW_IMAGE);
-        if(!app.started) { app.started=1;if(app.initial_path[0])load_image(app.initial_path); }
+        if(!app.started) { app.started=1;if(app.initial_path[0])load_image(app.initial_path,(struct desk_file_identity){0}); }
     } else if(p.type==DESK_FOCUS) {
         if(app.picker_open) desk_picker_focus(&app.picker,p.value!=0);else desk_ui_window_focus(&app.ui,p.value!=0);app.window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) action((struct desk_action){p.value,DESK_WIDGET_ACTIVATED});
@@ -324,7 +326,7 @@ int main(int argc,char **argv) {
         desk_open_document_tick(&app.open_request,app.connection.server);
         if(app.open_request.ready) {
             int accepted=!app.picker_open && !app.image_job.busy && !app.image_job.retiring_pid && !app.file_job.busy;
-            if(accepted)load_image(app.open_request.path);
+            if(accepted)load_image(app.open_request.path,(struct desk_file_identity){0});
             desk_open_document_finish(&app.open_request,accepted);
             desk_log("deskview: open-document accepted=%u\n",accepted);
         }

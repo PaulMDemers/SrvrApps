@@ -94,9 +94,10 @@ static void sample(uint64_t now) {
 /* The report itself is the create/edit/rename exercise. Only touch a fresh
  * exclusive file, then check the media snapshot before and after publication. */
 static int verified(const char *path,const char *data,size_t n,struct stat *st) {
-    if(stat(path,st) || !S_ISREG(st->st_mode) || (size_t)st->st_size!=n)return 0;
+    struct stat owned=*st;
+    if(stat(path,st) || st->st_dev!=owned.st_dev || st->st_ino!=owned.st_ino || !S_ISREG(st->st_mode) || (size_t)st->st_size!=n)return 0;
     struct srv_file_verify_request q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),
-        .path=path,.data=data,.length=n,.expected_inode=st->st_ino,.expected_mtime=st->st_mtime};
+        .path=path,.data=data,.length=n,.expected_device=st->st_dev,.expected_inode=st->st_ino,.expected_mtime=st->st_mtime};
     return !srv_file_verify(&q);
 }
 static int publish(const char *data,size_t n) {
@@ -110,9 +111,10 @@ static int publish(const char *data,size_t n) {
     int fd=open(tmp,O_WRONLY|O_CREAT|O_EXCL,0600);
     if(fd<0)return 0;
     int ok=write(fd,data,16)==16 && !fsync(fd) && write(fd,data+16,n-16)==(long)n-16 && !fsync(fd);
+    if(ok && fstat(fd,&st))ok=0;
     if(close(fd) || !ok || srv_sync() || !verified(tmp,data,n,&st))return 0;
     struct srv_file_change move={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(move),
-        .operation=SRV_FILE_RENAME,.expected_inode=st.st_ino,.expected_size=st.st_size,
+        .operation=SRV_FILE_RENAME,.expected_device=st.st_dev,.expected_inode=st.st_ino,.expected_size=st.st_size,
         .expected_mtime=st.st_mtime,.path=tmp,.destination=path};
     return !srv_file_change(&move) && !srv_sync() && verified(path,data,n,&st);
 }

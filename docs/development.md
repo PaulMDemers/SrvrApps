@@ -76,6 +76,20 @@ exact executable. For example, Files, Text and Settings are roles in
 `/fat/bin/desktools`. Keep guest evidence in the OS checkout's ignored
 `build/review/` directory.
 
+For Files, Find and chooser actions carry the worker's device and inode
+together. Inode numbers can repeat on different mounts. Recheck a
+result before launching by path. Preserve a document's identity across
+pending prompts and only replace it after a successful read or save.
+Build against the matching SrvrOS file, search and image contracts and
+SrvrUI listing decoder. Run `make test-desktop test-file-change
+test-file-verify` and the desktop apps, file transfer and content search
+guest checks from the OS checkout.
+
+The Dec 31, 2026 integration used local edits on SrvrApps
+`ad5f2b90788`, SrvrOS `1e15e25987f` and SrvrUI `7ddcbd3e60e`
+with ports `5e4a4205183`. The desktop host checks and QEMU apps,
+content search, two-window transfer and screenshot workflows passed.
+
 Press Ctrl+Shift+O on a file to choose an application. In SrvrOS sessions
 with a persistent profile, **Always use** saves the choice by extension.
 Without a profile, **More apps…** appears when the desktop advertises

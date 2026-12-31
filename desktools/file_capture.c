@@ -117,7 +117,7 @@ static void capture_write(struct tool *t) {
     capture.phase=1;
     snprintf(capture.destination,sizeof(capture.destination),"%s/text-%u.txt",root,capture.cycles+1);
     desk_log("text-files: write-ready serial=%llu\n",(unsigned long long)capture.serial);
-    tool_text_save_path(t,draft);
+    tool_text_save_path(t,draft,(struct desk_file_identity){0});
     if(!t->job.busy)t->window.failed=1;
     if(controls.enabled && !t->window.failed && capture.cycles<4) {
         controls.submit=capture.cycles%2?SRV_BATTERY_START:SRV_BATTERY_STOP;
@@ -130,20 +130,21 @@ void tool_file_capture_finish(struct tool *t,int result) {
     if(capture.phase==1) {
         tool_text_finish(t,result);
         if(tool_modified(t) || strcmp(t->saved_path,draft)) goto failed;
-        struct desk_file_probe probe={0};capture.phase=2;
+        struct desk_file_probe probe={.device=t->saved_identity.device,.inode=t->saved_identity.inode};capture.phase=2;
         if(desk_file_job_start(&t->job,DESK_FILE_STAT,draft,&probe,sizeof(probe),0,0)) goto failed;
     } else if(capture.phase==2) {
         struct desk_file_info info;memcpy(&info,t->job.incoming,sizeof(info));
-        if(info.kind!=DESK_FILE_KIND_FILE || info.size!=2 || !info.inode) goto failed;
-        struct desk_file_change change={.inode=info.inode,.size=info.size,.modified=info.modified};
+        if(info.kind!=DESK_FILE_KIND_FILE || info.size!=2 || !info.device || !info.inode) goto failed;
+        struct desk_file_change change={.device=info.device,.inode=info.inode,.size=info.size,.modified=info.modified};
         strcpy(change.destination,capture.destination);capture.phase=3;
         if(desk_file_job_start(&t->job,DESK_FILE_RENAME,draft,&change,sizeof(change),0,0)) goto failed;
     } else if(capture.phase==3) {
         /* Clear the current document before opening so retained RAM cannot
          * stand in for a successful disk read. */
+        struct desk_file_identity saved=t->saved_identity;
         tool_text_request(t,TOOL_PENDING_NEW);
         if(t->body_text.length || t->modal || t->job.busy) goto failed;
-        capture.phase=4;tool_text_open_path(t,capture.destination);
+        capture.phase=4;tool_text_open_path(t,capture.destination,saved);
         if(!t->job.busy) goto failed;
     } else if(capture.phase==4) {
         tool_text_finish(t,result);

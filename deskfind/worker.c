@@ -6,7 +6,7 @@ static struct { struct desk_search_header header;struct desk_search_entry entrie
 static unsigned char content[DESK_SEARCH_CONTENT_FILE_BYTES];
 
 static int same_file(const struct srv_stat *a,const struct srv_stat *b) {
-    return a->type==b->type && a->inode==b->inode && a->size==b->size && a->mtime==b->mtime;
+    return a->device==b->device && a->type==b->type && a->inode==b->inode && a->size==b->size && a->mtime==b->mtime;
 }
 /* Reject binary controls and validate the complete buffer as UTF-8. */
 static int text_valid(const unsigned char *p,size_t n) {
@@ -57,7 +57,7 @@ int main(int argc,char **argv) {
         /* SYS_LIST truncates to capacity: never turn an invalid name into a prefix. */
         if(!memchr(path,0,sizeof(path)) || !desk_file_search_path_valid(path)) { reply.header.skipped++;goto next; }
         if(!desk_file_search_under(path,argv[1]) || (mode==DESK_SEARCH_NAME && !desk_file_search_matches(path,argv[2]))) goto next;
-        struct srv_stat info;if(srv_stat(path,&info)) { if(mode==DESK_SEARCH_CONTENTS) reply.header.skipped++;goto next; }
+        struct srv_stat info;if(srv_stat(path,&info) || !info.device || !info.inode) { if(mode==DESK_SEARCH_CONTENTS) reply.header.skipped++;goto next; }
         unsigned directory=info.type==1;if(info.type!=1 && info.type!=0) goto next;
         if((kind==1 && directory) || (kind==2 && !directory)) goto next;
         if(mode==DESK_SEARCH_CONTENTS) {
@@ -68,7 +68,7 @@ int main(int argc,char **argv) {
         reply.header.matched++;
         if(reply.header.count==DESK_SEARCH_LIMIT) { reply.header.flags|=DESK_SEARCH_TRUNCATED;goto next; }
         struct desk_search_entry *e=&reply.entries[reply.header.count++];memset(e,0,sizeof(*e));strcpy(e->path,path);
-        e->inode=info.inode;e->size=info.size;e->modified=info.mtime;e->directory=directory;
+        e->device=info.device;e->inode=info.inode;e->size=info.size;e->modified=info.mtime;e->directory=directory;
 next:
         if(mode==DESK_SEARCH_CONTENTS) {
             if(total==DESK_SEARCH_CONTENT_TOTAL_BYTES) reply.header.flags|=DESK_SEARCH_BYTE_LIMIT;

@@ -4,6 +4,7 @@
 #include "app.h"
 #include <srvros/desktop_apps.h>
 #include <srvros/desk_listing.h>
+#include <srvros/sys.h>
 #include <srvros/desk_path.h>
 #include <srvros/sdxc.h>
 #include <stdbool.h>
@@ -299,7 +300,7 @@ static void close_change(struct tool *t) {
     desk_ui_window_focus(&t->ui,t->window.focused);desk_ui_focus(&t->ui,TOOL_LIST);t->window.dirty=1;
 }
 static int start_change(struct tool *t,unsigned operation,const char *destination) {
-    struct desk_file_change change={.inode=t->file_selected.inode,.size=t->file_selected.size,
+    struct desk_file_change change={.device=t->file_selected.device,.inode=t->file_selected.inode,.size=t->file_selected.size,
         .modified=t->file_selected.modified,.directory=t->file_selected.directory};
     if(destination) snprintf(change.destination,sizeof(change.destination),"%s",destination);
     if(!t->worker_ready || desk_file_job_start(&t->job,operation,t->file_source,&change,sizeof(change),0,0)) {
@@ -431,11 +432,19 @@ static int more_apps(struct tool *t,const char *path) {
     snprintf(word,sizeof(word)," %s ",extension);
     return strstr(types,word)!=NULL;
 }
+static int current_selection(struct tool *t,const char *path,const struct desk_file_entry *entry) {
+    struct srv_stat st;
+    if(!srv_stat(path,&st) && st.device==entry->device && st.inode==entry->inode &&
+       st.type==entry->directory) return 1;
+    tool_status(t,"This item changed. Refresh Files before opening it.");
+    return 0;
+}
 static void open_with(struct tool *t) {
     if(!tool_files_open_with_enabled(t)) {tool_status(t,"Select a file first.");return;}
     char path[DESK_FILE_PATH];
     if(child_path(t,t->entries[t->table.body.selected].name,path)) {tool_status(t,"This path is too long to open.");return;}
-    if(profile_document_request(t,path,1))return;
+    t->file_selected=t->entries[t->table.body.selected];
+    if(!current_selection(t,path,&t->file_selected) || profile_document_request(t,path,1))return;
     unsigned apps[DESK_DIALOG_CHOICES-1];
     unsigned count=desk_application_handlers(path,apps,DESK_DIALOG_CHOICES-1);
     /* Keep every native choice when Cancel and the built-ins already
@@ -462,6 +471,7 @@ static void open_with(struct tool *t) {
 void tool_files_dialog(struct tool *t,unsigned id) {
     if(t->modal==4) {
         if(id==1003) {desk_log("desktools: open-with canceled path=%s\n",t->file_source);close_change(t);tool_status(t,"Opening canceled.");return;}
+        if(!current_selection(t,t->file_source,&t->file_selected)) { close_change(t);return; }
         if(id==FILES_MORE_APPS && more_apps(t,t->file_source)) {
             char path[DESK_FILE_PATH];strcpy(path,t->file_source);close_change(t);
             if(desk_app_open_document(&t->window,path,1))tool_status(t,"The desktop could not accept this file. Try again.");
@@ -524,7 +534,7 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         char path[DESK_FILE_PATH];
         if(tool_files_wallpaper_enabled(t)) {
             if(child_path(t,t->entries[t->table.body.selected].name,path)) tool_status(t,"The wallpaper path is too long.");
-            else tool_launch(t,DESK_APP_SETTINGS,path);
+            else if(current_selection(t,path,&t->entries[t->table.body.selected])) tool_launch(t,DESK_APP_SETTINGS,path);
         }
         return;
     }
@@ -547,6 +557,7 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         if(t->table.body.selected<0) { tool_status(t,"Select a file or folder first.");return; }
         struct desk_file_entry *entry=&t->entries[t->table.body.selected];char path[DESK_FILE_PATH];
         if(child_path(t,entry->name,path)) { tool_status(t,"This path is too long to open.");return; }
+        if(!current_selection(t,path,entry)) return;
         const char *suffix=strrchr(entry->name,'.');
         if(!entry->directory && a.id!=TOOL_SHOW_CONTENTS && suffix && !strcasecmp(suffix,".srvpkg")) {
             tool_launch(t,DESK_APP_PACKAGES,path);
