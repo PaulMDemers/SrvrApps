@@ -73,7 +73,7 @@ void tool_text_history_release(struct tool *t) {
     t->body_history=NULL;t->body_history_owned=0;t->body_text.journal=NULL;
     t->body_text.history=0;
 }
-void tool_text_init(struct tool *t,const char *path) {
+void tool_text_init(struct tool *t,const char *path,struct desk_file_identity identity) {
     desk_searchbar_init(&t->search);desk_edit_scrollbars(&t->body,1);
     uint64_t timing=tool_timing_begin(t->role,t->window.window,"text-history-init");
     struct tool_phase_trace phase;tool_phase_begin(&phase);
@@ -92,7 +92,7 @@ void tool_text_init(struct tool *t,const char *path) {
     tool_status(t,"Type a document. Ctrl-S saves; Tab moves between controls.");
     if(path && path[0]) {
         if(desk_text_buffer_set(&t->path_text,path,strlen(path))<0) tool_status(t,"This path is too long.");
-        else load(t,path,(struct desk_file_identity){0});
+        else load(t,path,identity);
     }
 }
 void tool_text_open_path(struct tool *t,const char *path,struct desk_file_identity identity) {

@@ -398,6 +398,13 @@ void tool_files_mark(struct tool *t,int clear) {
     }
 }
 
+static struct desk_file_identity file_identity(const struct desk_file_entry *entry) {
+    return (struct desk_file_identity){entry->device,entry->inode};
+}
+static void launch_file(struct tool *t,int application,const char *path,const struct desk_file_entry *entry) {
+    if(desk_app_launch_file(&t->window,application,path,file_identity(entry)))
+        tool_status(t,"The application could not be opened. Try again.");
+}
 /* Capture the dragged row first, then the other marks in display order.
  * Ordinary file commands continue to use only the current row. */
 void tool_files_drop(struct tool *t,unsigned serial) {
@@ -411,14 +418,14 @@ void tool_files_drop(struct tool *t,unsigned serial) {
         tool_status(t,"A file path is too long to drop.");return;
     }
     for(unsigned i=0;i<count;i++)
-        if(desk_app_drop_document(&t->window,paths[i],serial|((count-i-1)<<DESK_DROP_SHIFT))) {
+        if(desk_app_drop_selection(&t->window,paths[i],serial|((count-i-1)<<DESK_DROP_SHIFT),file_identity(&t->entries[indices[i]]))) {
             tool_status(t,"Could not send the files to the application.");return;
         }
 }
-static int profile_document_request(struct tool *t,const char *path,int choose) {
+static int profile_document_request(struct tool *t,const char *path,int choose,const struct desk_file_entry *entry) {
     struct srv_profile_session profile;
     if(!srv_profile_session_from_env(&profile) || !srv_profile_has_store(&profile))return 0;
-    if(desk_app_open_document(&t->window,path,choose))tool_status(t,"The desktop could not accept this file. Try again.");
+    if(desk_app_open_selection(&t->window,path,choose,file_identity(entry)))tool_status(t,"The desktop could not accept this file. Try again.");
     return 1;
 }
 /* The desktop advertises optional system handlers to legacy sessions in
@@ -436,6 +443,7 @@ static int current_selection(struct tool *t,const char *path,const struct desk_f
     struct srv_stat st;
     if(!srv_stat(path,&st) && st.device==entry->device && st.inode==entry->inode &&
        st.type==entry->directory) return 1;
+    desk_log("desktools: refused stale file selection\n");
     tool_status(t,"This item changed. Refresh Files before opening it.");
     return 0;
 }
@@ -444,14 +452,14 @@ static void open_with(struct tool *t) {
     char path[DESK_FILE_PATH];
     if(child_path(t,t->entries[t->table.body.selected].name,path)) {tool_status(t,"This path is too long to open.");return;}
     t->file_selected=t->entries[t->table.body.selected];
-    if(!current_selection(t,path,&t->file_selected) || profile_document_request(t,path,1))return;
+    if(!current_selection(t,path,&t->file_selected) || profile_document_request(t,path,1,&t->file_selected))return;
     unsigned apps[DESK_DIALOG_CHOICES-1];
     unsigned count=desk_application_handlers(path,apps,DESK_DIALOG_CHOICES-1);
     /* Keep every native choice when Cancel and the built-ins already
      * fill the small dialog. The desktop resolves optional apps afresh. */
     int extra=more_apps(t,path);
     if(extra && count>=DESK_DIALOG_CHOICES-1) {
-        if(desk_app_open_document(&t->window,path,1))tool_status(t,"The desktop could not accept this file. Try again.");
+        if(desk_app_open_selection(&t->window,path,1,file_identity(&t->file_selected)))tool_status(t,"The desktop could not accept this file. Try again.");
         return;
     }
     if(!count || count>=DESK_DIALOG_CHOICES) {tool_status(t,"No application chooser is available for this file.");return;}
@@ -474,7 +482,7 @@ void tool_files_dialog(struct tool *t,unsigned id) {
         if(!current_selection(t,t->file_source,&t->file_selected)) { close_change(t);return; }
         if(id==FILES_MORE_APPS && more_apps(t,t->file_source)) {
             char path[DESK_FILE_PATH];strcpy(path,t->file_source);close_change(t);
-            if(desk_app_open_document(&t->window,path,1))tool_status(t,"The desktop could not accept this file. Try again.");
+            if(desk_app_open_selection(&t->window,path,1,file_identity(&t->file_selected)))tool_status(t,"The desktop could not accept this file. Try again.");
             return;
         }
         if(id<TOOL_OPEN_WITH_CHOICE_BASE)return;
@@ -482,7 +490,7 @@ void tool_files_dialog(struct tool *t,unsigned id) {
         if(!desk_application_document_rank(app,t->file_source))return;
         char path[DESK_FILE_PATH];strcpy(path,t->file_source);close_change(t);
         desk_log("desktools: open-with selected app=%u key=%s path=%s\n",app,desk_application_info(app)->key,path);
-        tool_launch(t,app,path);return;
+        launch_file(t,app,path,&t->file_selected);return;
     }
     if(t->modal!=3) return;
     if(id==1003) { close_change(t);tool_status(t,"Delete canceled. The item was kept.");desk_log("desktools: files-delete-canceled\n"); }
@@ -534,7 +542,7 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         char path[DESK_FILE_PATH];
         if(tool_files_wallpaper_enabled(t)) {
             if(child_path(t,t->entries[t->table.body.selected].name,path)) tool_status(t,"The wallpaper path is too long.");
-            else if(current_selection(t,path,&t->entries[t->table.body.selected])) tool_launch(t,DESK_APP_SETTINGS,path);
+            else if(current_selection(t,path,&t->entries[t->table.body.selected])) launch_file(t,DESK_APP_SETTINGS,path,&t->entries[t->table.body.selected]);
         }
         return;
     }
@@ -560,12 +568,12 @@ void tool_files_action(struct tool *t,struct desk_action a) {
         if(!current_selection(t,path,entry)) return;
         const char *suffix=strrchr(entry->name,'.');
         if(!entry->directory && a.id!=TOOL_SHOW_CONTENTS && suffix && !strcasecmp(suffix,".srvpkg")) {
-            tool_launch(t,DESK_APP_PACKAGES,path);
+            launch_file(t,DESK_APP_PACKAGES,path,entry);
         } else if(entry->directory && a.id!=TOOL_SHOW_CONTENTS && srv_bundle_named(entry->name)) {
             if(desk_app_launch_bundle(&t->window,path)) tool_status(t,"The application could not be opened.");
         } else if(entry->directory) list_directory(t,path);
-        else if(a.id!=TOOL_SHOW_CONTENTS && !profile_document_request(t,path,0))
-            tool_launch(t,desk_application_for_path(path),path);
+        else if(a.id!=TOOL_SHOW_CONTENTS && !profile_document_request(t,path,0,entry))
+            launch_file(t,desk_application_for_path(path),path,entry);
     } else if(a.id==TOOL_MKDIR || a.id==TOOL_NAME) {
         char path[DESK_FILE_PATH];
         if(!basename_valid(t->name_text.data) || child_path(t,t->name_text.data,path) || desk_file_job_start(&t->job,DESK_FILE_MKDIR,path,NULL,0,0,0)) {

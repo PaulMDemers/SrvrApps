@@ -324,6 +324,8 @@ int main(int argc,char **argv) {
         argc=bundle_argv[2]?3:2;
         argv=bundle_argv;
     }
+    struct desk_file_identity initial={0};
+    if(argc>2 && argv[2][0]=='/' && desk_identity_parse(getenv(DESK_DOCUMENT_ID_ENV),&initial))return 1;
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--chooser-capture"))return tool_chooser_capture();
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--file-pool-wait-capture"))return tool_wait_capture();
     if(argc==3 && !strcmp(argv[1],"text") && !strcmp(argv[2],"--file-pool-capture"))return tool_file_pool_capture();
@@ -342,7 +344,7 @@ int main(int argc,char **argv) {
     int coexist=file_capture || (t->role==DESK_APP_TEXT && argc==3 && !strcmp(argv[2],"--coexist-capture"));
     int battery_capture=t->role==DESK_APP_SYSTEM && argc==3 && !strcmp(argv[2],"--battery-control-capture");
     if((t->role==DESK_APP_TEXT && !coexist) || t->role==DESK_APP_FILES) {
-        int result=tool_window_runtime(t->role,argc>2?argv[2]:"");
+        int result=tool_window_runtime(t->role,argc>2?argv[2]:"",initial);
         tool_timing_event(t->role,0,"main-return");return result;
     }
     unsigned captured=0;uint64_t logged_job=0;
@@ -363,13 +365,13 @@ int main(int argc,char **argv) {
     tool_timing_end(t->role,0,"window-open",timing);if(opened)return 1;
     desk_log("desktools: window-request role=%s pid=%llu at_us=%llu\n",desk_application_info(t->role)->role,(unsigned long long)srv_getpid(),(unsigned long long)srv_monotonic_us());
     timing=tool_timing_begin(t->role,t->window.window,"role-init");
-    if(t->role==DESK_APP_TEXT) tool_text_init(t,!coexist && argc>2?argv[2]:"");
+    if(t->role==DESK_APP_TEXT) tool_text_init(t,!coexist && argc>2?argv[2]:"",initial);
     else if(t->role==DESK_APP_FILES) tool_files_init(t,argc>2?argv[2]:"");
     else if(t->role==DESK_APP_CALCULATOR) tool_calculator_init(t);
     else if(t->settings_wifi) tool_wifi_init(t);
     else if(t->role==DESK_APP_SETTINGS) {
         tool_settings_init(t);
-        if(argc>2 && argv[2][0]=='/') tool_settings_import_wallpaper(t,argv[2],1,(struct desk_file_identity){0});
+        if(argc>2 && argv[2][0]=='/') tool_settings_import_wallpaper(t,argv[2],1,initial);
     }
     else if(t->role==DESK_APP_SYSTEM) {
         tool_system_init(t);

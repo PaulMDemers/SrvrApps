@@ -134,7 +134,11 @@ static void open_result(int reveal) {
     }
     char path[DESK_SEARCH_PATH];strcpy(path,e->path);if(reveal) parent_path(e->path,path);
     unsigned application=reveal || e->directory?DESK_APP_FILES:desk_application_for_path(path);
-    if(desk_app_launch(&app.window,application,path)) status("The result could not be opened. Try again.");
+    /* Reveal opens the parent, not the selected child. */
+    if(reveal && (srv_stat(path,&current) || current.type!=1 || !current.device || !current.inode)) {
+        status("The containing folder could not be opened.");return;
+    }
+    if(desk_app_launch_file(&app.window,application,path,(struct desk_file_identity){current.device,current.inode})) status("The result could not be opened. Try again.");
     else desk_log("deskfind: open application=%u path=%s\n",application,path);
 }
 static void copy_path(void) {

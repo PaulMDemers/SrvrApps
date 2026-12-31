@@ -25,6 +25,7 @@ struct preview_app {
     struct desk_connection connection;
     struct desk_runtime runtime;
     const char *initial_path;
+    struct desk_file_identity initial_identity,displayed_identity;
     struct desk_dialog_window dialog;
     int dialog_separate,service_registered;
     struct desk_open_document open_request;
@@ -105,6 +106,7 @@ static void image_finish(int result) {
         if(!pixels) status("The image transfer did not finish. The previous image was kept.");
         else {
             desk_image_pixels_release(app.pixels,app.view.width,app.view.height);app.pixels=pixels;strcpy(app.path,app.pending_path);app.title_dirty=1;
+            app.displayed_identity=(struct desk_file_identity){app.image_job.response.file.device,app.image_job.response.file.inode};
             desk_image_set(&app.view,pixels,app.image_job.response.width,app.image_job.response.height);
             status("Drag or scroll to pan · + / − zoom · 0 fits · 1 shows actual size");
             desk_log("deskview: loaded path=%s width=%u height=%u bytes=%u\n",app.path,app.view.width,app.view.height,app.image_job.response.length);
@@ -178,6 +180,11 @@ static void file_finish(int result) {
     desk_picker_focus(&app.picker,app.window.focused);app.window.dirty=1;
 }
 
+static void edit_in_sketch(void) {
+    if(!app.pixels || !app.path[0] || app.image_job.busy)return;
+    if(desk_app_launch_file(&app.window,DESK_APP_SKETCH,app.path,app.displayed_identity))
+        status("Sketch could not be opened. Try again.");
+}
 static void action(struct desk_action a) {
     if(a.flags&DESK_WIDGET_ACTIVATED) {
         struct desk_command commands[9];unsigned count=preview_commands(commands);
@@ -188,7 +195,7 @@ static void action(struct desk_action a) {
         desk_log("deskview: view scale=%u fit=%d x=%d y=%d\n",app.view.scale,app.view.fit,app.view.offset_x,app.view.offset_y);
     if(!(a.flags&DESK_WIDGET_ACTIVATED)) return;
     if(a.id==VIEW_OPEN) { picker_open();return; }
-    if(a.id==VIEW_SKETCH) { if(app.pixels && app.path[0] && !app.image_job.busy) { if(desk_app_launch(&app.window,DESK_APP_SKETCH,app.path)) status("Sketch could not be opened. Try again."); }return; }
+    if(a.id==VIEW_SKETCH) { edit_in_sketch();return; }
     if(a.id==VIEW_CLOSE || a.id==VIEW_QUIT) { app.quit=1;return; }
     if(a.id==VIEW_CANCEL) { desk_image_job_cancel(&app.image_job);status("Opening canceled. The current image was kept.");layout(); }
     else if(a.id==VIEW_FIT) desk_image_fit(&app.view);
@@ -282,7 +289,7 @@ static int preview_event(void *context,struct desk_app *window,struct desk_packe
     if(p.type==DESK_OPEN_DOCUMENT) {desk_open_document_receive(&app.open_request,&p);return 0;}
     if(p.type==DESK_CONFIGURE) {
         layout();desk_ui_focus(&app.ui,VIEW_IMAGE);
-        if(!app.started) { app.started=1;if(app.initial_path[0])load_image(app.initial_path,(struct desk_file_identity){0}); }
+        if(!app.started) { app.started=1;if(app.initial_path[0])load_image(app.initial_path,app.initial_identity); }
     } else if(p.type==DESK_FOCUS) {
         if(app.picker_open) desk_picker_focus(&app.picker,p.value!=0);else desk_ui_window_focus(&app.ui,p.value!=0);app.window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) action((struct desk_action){p.value,DESK_WIDGET_ACTIVATED});
@@ -308,6 +315,7 @@ int main(int argc,char **argv) {
     desk_ui_add(&app.ui,VIEW_IMAGE,DESK_CONTROL_IMAGE,&app.view,NULL);status("Open an image with Ctrl-O, or choose one in Files.");
     desk_connection_init(&app.connection);desk_runtime_init(&app.runtime,&app.connection);
     const char *path=srv_bundle_launch_argument(argc,argv,"preview");app.initial_path=path?path:"";
+    if(*app.initial_path && desk_identity_parse(getenv(DESK_DOCUMENT_ID_ENV),&app.initial_identity))return 1;
     if(desk_window_open(&app.connection,&app.window,"Preview",760,520)) return 1;
     desk_log("deskview: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {
@@ -326,7 +334,7 @@ int main(int argc,char **argv) {
         desk_open_document_tick(&app.open_request,app.connection.server);
         if(app.open_request.ready) {
             int accepted=!app.picker_open && !app.image_job.busy && !app.image_job.retiring_pid && !app.file_job.busy;
-            if(accepted)load_image(app.open_request.path,(struct desk_file_identity){0});
+            if(accepted)load_image(app.open_request.path,app.open_request.identity);
             desk_open_document_finish(&app.open_request,accepted);
             desk_log("deskview: open-document accepted=%u\n",accepted);
         }

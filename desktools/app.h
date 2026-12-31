@@ -320,7 +320,7 @@ void tool_text_search_action(struct tool *tool,struct desk_action action);
 #define TOOL_TEXT_HISTORY_BYTES (4u*DESK_FILE_BYTES)
 int tool_text_history_prepare(struct tool *tool,struct desk_text_history *reserved);
 void tool_text_history_release(struct tool *tool);
-void tool_text_init(struct tool *tool,const char *path);
+void tool_text_init(struct tool *tool,const char *path,struct desk_file_identity identity);
 void tool_text_action(struct tool *tool,struct desk_action action);
 void tool_text_finish(struct tool *tool,int result);
 void tool_text_request(struct tool *tool,int pending);
