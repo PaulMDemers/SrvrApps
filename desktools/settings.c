@@ -95,12 +95,13 @@ static void store_thumbnail(struct tool *t,unsigned card,uint32_t *pixels) {
     t->window.dirty=1;
 }
 
-void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply) {
+void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply,struct desk_file_identity identity) {
     if(path[0]!='/' || strlen(path)>=sizeof(t->wallpaper_import_path)) {
         tool_status(t,"The wallpaper path is too long or unavailable.");
         return;
     }
     if(wallpaper_busy(t)) return;
+    t->wallpaper_import_identity=identity;
     t->wallpaper_import_apply=apply;
     strcpy(t->wallpaper_import_path,path);
     select_page(t,SETTINGS_WALLPAPER);
@@ -111,7 +112,7 @@ void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply) {
 static void remove_wallpaper(struct tool *t,unsigned slot) {
     unsigned card=SETTINGS_WALLPAPER_BUILTINS+slot;
     const struct wallpaper_thumbnail *thumb=&t->wallpaper_images[card];
-    if(wallpaper_busy(t) || !thumb->pixels || !thumb->file.inode) return;
+    if(wallpaper_busy(t) || !thumb->pixels || !thumb->file.device || !thumb->file.inode) return;
     struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);
     p.window=t->window.window;p.serial=++t->wallpaper_remove_serial;p.value=gallery_image_id(card);
     memcpy(p.text,&thumb->file,sizeof(thumb->file));
@@ -181,6 +182,10 @@ static void wallpaper_tick(struct tool *t,uint64_t now) {
     if(t->wallpaper_import_path[0]) {
         if(!t->window.focused) return;
         int failed=desk_image_job_start_operation(job,t->wallpaper_import_path,now,DESK_IMAGE_IMPORT_WALLPAPER);
+        if(!failed) {
+            job->request.file.device=t->wallpaper_import_identity.device;
+            job->request.file.inode=t->wallpaper_import_identity.inode;
+        }
         t->wallpaper_import_path[0]=0;
         if(failed) {
             tool_status(t,"The wallpaper could not be imported.");
@@ -581,7 +586,7 @@ static void wallpaper_layout(struct tool *t,int top,int columns) {
             (!show_slides || i>=DESK_WALLPAPER_COUNT));
         if(remove) {
             struct desk_rect button={card.x,card.y+height+4,width,WALLPAPER_REMOVE_ROW-4};
-            desk_button_configure(remove,button,!busy && visible(t,button.y,button.h) && t->wallpaper_images[i].file.inode);
+            desk_button_configure(remove,button,!busy && visible(t,button.y,button.h) && t->wallpaper_images[i].file.device && t->wallpaper_images[i].file.inode);
         }
     }
 }

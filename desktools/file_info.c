@@ -6,11 +6,11 @@
 #include <time.h>
 enum { INFO_VIEW=1,INFO_PATH,INFO_DETAILS,INFO_CLOSE };
 static void notice(struct tool *t,const char *message) { snprintf(t->info_notice,sizeof(t->info_notice),"%s",message);t->window.dirty=1; }
-static int selected_path(struct tool *t,char path[DESK_FILE_PATH],uint64_t *inode) {
+static int selected_path(struct tool *t,char path[DESK_FILE_PATH],struct desk_file_probe *probe) {
     int index=t->table.body.selected;if(index<0 || index>=t->file_count) return -1;
     int n=snprintf(path,DESK_FILE_PATH,"%s%s%s",t->saved_path,!strcmp(t->saved_path,"/")?"":"/",t->entries[index].name);
     if(n<0 || n>=DESK_FILE_PATH) return -1;
-    if(inode) *inode=t->entries[index].inode;
+    if(probe) *probe=(struct desk_file_probe){.device=t->entries[index].device,.inode=t->entries[index].inode};
     return 0;
 }
 static void copy(struct tool *t,int path) {
@@ -39,9 +39,8 @@ void tool_files_info_layout(struct tool *t) {
 }
 void tool_files_info_open(struct tool *t) {
     if(t->job.busy || t->modal || t->prompt_mode || t->info_mode || t->picker_mode) return;
-    uint64_t inode;char path[DESK_FILE_PATH];
-    if(selected_path(t,path,&inode)) { tool_status(t,"Select a file or folder first.");return; }
-    struct desk_file_probe probe={inode};
+    struct desk_file_probe probe;char path[DESK_FILE_PATH];
+    if(selected_path(t,path,&probe)) { tool_status(t,"Select a file or folder first.");return; }
     if(!t->worker_ready || desk_file_job_start(&t->job,DESK_FILE_STAT,path,&probe,sizeof(probe),0,0)) { tool_status(t,"The file worker is unavailable. Close and reopen Files to retry.");return; }
     strcpy(t->info_path,path);t->info_mode=1;t->info_ready=0;desk_properties_init(&t->properties);desk_ui_init(&t->info_ui);
     desk_ui_add(&t->info_ui,INFO_VIEW,DESK_CONTROL_PROPERTIES,&t->properties,NULL);
@@ -68,7 +67,7 @@ void tool_files_info_finish(struct tool *t,int result) {
     struct desk_file_info info={0};
     if(!error) {
         if(t->job.response.length!=sizeof(info)) error="The file worker returned invalid information.";
-        else { memcpy(&info,t->job.incoming,sizeof(info));if(info.kind<DESK_FILE_KIND_FILE || info.kind>DESK_FILE_KIND_OTHER || info.permissions>0777) error="The file worker returned invalid information."; }
+        else { memcpy(&info,t->job.incoming,sizeof(info));if(!info.device || !info.inode || info.kind<DESK_FILE_KIND_FILE || info.kind>DESK_FILE_KIND_OTHER || info.permissions>0777) error="The file worker returned invalid information."; }
     }
     if(error) {
         struct desk_property fields[]={{1,"Location",t->info_path},{2,"Status",error}};desk_properties_set(&t->properties,fields,2);notice(t,error);t->info_ready=0;

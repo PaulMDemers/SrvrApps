@@ -127,6 +127,11 @@ static void poll_job(void) {
 }
 static void open_result(int reveal) {
     struct desk_search_entry *e=selected();if(!e) return;
+    struct srv_stat current;
+    if(srv_stat(e->path,&current) || current.device!=e->device || current.inode!=e->inode ||
+       current.type!=e->directory || current.size!=e->size || current.mtime!=e->modified) {
+        status("This result changed. Search again before opening it.");return;
+    }
     char path[DESK_SEARCH_PATH];strcpy(path,e->path);if(reveal) parent_path(e->path,path);
     unsigned application=reveal || e->directory?DESK_APP_FILES:desk_application_for_path(path);
     if(desk_app_launch(&app.window,application,path)) status("The result could not be opened. Try again.");
