@@ -129,8 +129,10 @@ static void color_action(struct desk_action a) {
         app.color_open=0;layout();desk_ui_focus(&app.ui,SK_CANVAS);
     }
 }
-static void load_image(const char *path) {
+static void load_image(const char *path,struct desk_file_identity identity) {
     if(desk_image_job_start(&app.image_job,path,srv_ticks())) { status("The image worker could not start. Try again.");return; }
+    app.image_job.request.file.device=identity.device;
+    app.image_job.request.file.inode=identity.inode;
     strcpy(app.pending_path,path);status("Opening image… Escape cancels.");layout();desk_log("desksketch: loading path=%s\n",path);
 }
 static void image_finish(int result) {
@@ -219,7 +221,15 @@ static void picker_action(struct desk_picker_result r) {
     else if(r.operation==DESK_PICKER_ACCEPT) {
         char path[160];strcpy(path,app.picker.target);unsigned mode=app.picker_mode;
         if(mode==DESK_PICKER_SAVE && !bmp_path(path)) { desk_picker_message(&app.picker,"Choose a filename ending in .bmp. Existing files are kept.");app.window.dirty=1;return; }
-        picker_close();if(mode==DESK_PICKER_SAVE) save_image(path);else load_image(path);
+        struct desk_file_identity identity={0};
+        const char *name=strrchr(path,'/');
+        if(mode==DESK_PICKER_OPEN && name)for(int i=0;i<app.picker.list.count;i++) {
+            const struct desk_file_entry *entry=&app.entries[i];
+            if(!entry->directory && !strcmp(entry->name,name+1)) {
+                identity=(struct desk_file_identity){entry->device,entry->inode};break;
+            }
+        }
+        picker_close();if(mode==DESK_PICKER_SAVE) save_image(path);else load_image(path,identity);
     }
 }
 static void file_finish(int result) {
@@ -327,6 +337,8 @@ int main(int argc,char **argv) {
     initialize();if(document(640,360,NULL)) return 1;
     if(!welcome_resource()) status("Pen, Line, Box or Pan · Ctrl-K chooses a color · Ctrl-S saves a BMP copy");
     int document_argument=getenv(SRV_BUNDLE_ROOT_ENV)?1:2;
+    struct desk_file_identity identity={0};
+    if(argc>document_argument && desk_identity_parse(getenv(DESK_DOCUMENT_ID_ENV),&identity))return 1;
     if(desk_app_open(&app.window,"Sketch",800,560)) { munmap(app.arena,app.arena_bytes);return 1; }
     desk_log("desksketch: starting\n");
     while(!app.quit && !app.window.failed && !app.window.closed) {
@@ -337,7 +349,7 @@ int main(int argc,char **argv) {
                 layout();desk_ui_focus(&app.ui,SK_CANVAS);
                 if(!app.started) {
                     app.started=1;
-                    if(argc>document_argument && argv[document_argument][0]) load_image(argv[document_argument]);
+                    if(argc>document_argument && argv[document_argument][0]) load_image(argv[document_argument],identity);
                 }
             } else if(p.type==DESK_FOCUS) focus_changed();
             else if(p.type==DESK_PREFERENCES) { struct desk_preferences preferences;memcpy(&preferences,p.text,sizeof(preferences));if(app.theme.body!=(preferences.text_size==20?&desk_font_20:&desk_font_16)) { app.theme.body=preferences.text_size==20?&desk_font_20:&desk_font_16;layout(); } }

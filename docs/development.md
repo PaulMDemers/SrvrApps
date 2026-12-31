@@ -78,12 +78,27 @@ exact executable. For example, Files, Text and Settings are roles in
 
 For Files, Find and chooser actions carry the worker's device and inode
 together. Inode numbers can repeat on different mounts. Recheck a
-result before launching by path. Preserve a document's identity across
-pending prompts and only replace it after a successful read or save.
+result and pass its original pair through desk_app_launch_file,
+desk_app_open_selection or desk_app_drop_selection. For Reveal bind the
+parent directory. For a marked batch bind each file independently.
+A new process parses SRVROS_DOCUMENT_ID for its startup path only.
+An existing service copies the identity from desk_open_document before
+acknowledging. Pass that pair into the read or list job before dispatch.
+Preview keeps the decoded file's identity with its pixels for Edit in
+Sketch. A failed replacement leaves both unchanged.
+Preserve a document's identity across pending prompts and only replace
+it after a successful read or save.
 Build against the matching SrvrOS file, search and image contracts and
 SrvrUI listing decoder. Run `make test-desktop test-file-change
 test-file-verify` and the desktop apps, file transfer and content search
 guest checks from the OS checkout.
+
+The Dec 31, 2026 handoff checks used local edits on SrvrApps
+`a530811d6` and SrvrOS `5b2352d9b` with SrvrUI `85cc018b3` and
+ports `5e4a42051`. The desktop host suite and QEMU content search,
+Open With, drops, marked files, Qt viewer, existing-window routing
+and Preview to Sketch checks passed. Refresh
+Files after a save by replacement before choosing the new file.
 
 The Dec 31, 2026 integration used local edits on SrvrApps
 `ad5f2b90788`, SrvrOS `1e15e25987f` and SrvrUI `7ddcbd3e60e`

@@ -36,6 +36,7 @@ void __desk_app_surface_trace(struct desk_app *window,const char *stage,int begi
 struct tool_document {
     struct tool tool;
     uint64_t logged_job;
+    struct desk_file_identity initial_identity;
     char initial_path[DESK_FILE_PATH];
     int worker_closed,bad_path;
 };
@@ -79,7 +80,7 @@ static struct desk_window_owner *allocate_document(struct tool_windows *app) {
     tool_timing_end(app->role,0,"document-map",timing);
     return owner;
 }
-static int create(struct tool_windows *app,uint64_t requester,const char *path) {
+static int create(struct tool_windows *app,uint64_t requester,const char *path,struct desk_file_identity identity) {
     struct desk_window_owner *owner=app->initial_owner;app->initial_owner=NULL;
     if(!owner)owner=allocate_document(app);
     uint64_t timing;
@@ -99,6 +100,7 @@ static int create(struct tool_windows *app,uint64_t requester,const char *path) 
             desk_window_owner_release(owner,1);notice(app,requester,"The document history could not be prepared.");return -1;
         }
     }
+    d->initial_identity=identity;
     if(strlen(path)>=sizeof(d->initial_path))d->bad_path=1;else strcpy(d->initial_path,path);
     timing=tool_timing_begin(app->role,0,"window-open");
     int opened=desk_window_owner_open(owner,&t->window,requester,
@@ -210,7 +212,12 @@ static int window_event(void *context,struct desk_window_owner *owner,struct des
         else {
             t->worker_ready=desk_file_job_bind(&t->job,&app->pool)==0;
             uint64_t timing=tool_timing_begin(app->role,window->window,"role-init");
-            if(app->role==DESK_APP_TEXT)tool_text_init(t,d->initial_path);else tool_files_init(t,d->initial_path);
+            if(app->role==DESK_APP_TEXT)tool_text_init(t,d->initial_path,d->initial_identity);
+            else {
+                tool_files_init(t,d->initial_path);
+                if(t->job.busy && t->job.request.operation==DESK_FILE_LIST)
+                    t->job.request.expected=d->initial_identity;
+            }
             tool_timing_end(app->role,window->window,"role-init",timing);
             if(d->bad_path)tool_status(t,"This path is too long. Choose another file or folder.");
             else if(!t->worker_ready)tool_status(t,"The file worker is unavailable. Your window was kept.");
@@ -227,7 +234,7 @@ static int window_event(void *context,struct desk_window_owner *owner,struct des
     }
     return 0;
 }
-int tool_window_runtime(int role,const char *path) {
+int tool_window_runtime(int role,const char *path,struct desk_file_identity identity) {
     /* One runtime per process. Its helper stack/state stay mapped through
      * normal kernel process exit even after the body acknowledges stop. */
     static struct tool_windows app;static int used;
@@ -258,7 +265,7 @@ int tool_window_runtime(int role,const char *path) {
         (void)desk_window_owner_release(app.initial_owner,1);app.initial_owner=NULL;return 1;
     }
     desk_log("desktools: starting role=%s\n",role_name(role));
-    if(create(&app,0,path)) {
+    if(create(&app,0,path,identity)) {
         desk_pixels_free(app.initial_pixels,720,480);app.initial_pixels=NULL;
         file_service_quiesce(&app.files);return 1;
     }
@@ -268,7 +275,7 @@ int tool_window_runtime(int role,const char *path) {
         if(!app.set.failed)desk_window_set_dispatch(&app.set,window_event,&app);
         desk_open_document_tick(&app.open_request,app.set.connection.server);
         if(!app.set.failed && app.open_request.ready && !app.set.connection.opening) {
-            int accepted=!app.set.lifecycle.quitting && !create(&app,0,app.open_request.path);
+            int accepted=!app.set.lifecycle.quitting && !create(&app,0,app.open_request.path,app.open_request.identity);
             desk_log("%s-runtime: open-document accepted=%u\n",role_name(role),accepted);desk_open_document_finish(&app.open_request,accepted);
         }
         int busy=app.set.failed || app.set.connection.opening!=NULL || app.open_request.reply_pending || app.open_request.ready,drained=1;
@@ -350,7 +357,7 @@ int tool_window_runtime(int role,const char *path) {
             for(owner=app.set.windows;owner;owner=owner->next) {
                 struct tool *t=&document(owner)->tool;
                 if(t->new_window && !owner->retired && !t->quit) {
-                    t->new_window=0;create(&app,t->window.window,role==DESK_APP_FILES?t->saved_path:"");busy=1;break;
+                    t->new_window=0;create(&app,t->window.window,role==DESK_APP_FILES?t->saved_path:"",(struct desk_file_identity){0});busy=1;break;
                 }
             }
         }
@@ -376,4 +383,4 @@ int tool_window_runtime(int role,const char *path) {
     }
     desk_log("desktools: exited role=%s failure=%d\n",role_name(role),app.set.failed);return app.set.failed?1:0;
 }
-int tool_text_runtime(const char *path) {return tool_window_runtime(DESK_APP_TEXT,path);}
+int tool_text_runtime(const char *path) {return tool_window_runtime(DESK_APP_TEXT,path,(struct desk_file_identity){0});}
