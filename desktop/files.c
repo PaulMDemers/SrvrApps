@@ -16,7 +16,7 @@ typedef wchar_t path_char;
 typedef char path_char;
 #define same_path(a, b) (!strcmp((a), (b)))
 #endif
-#include "files_tiles.h"
+#include "../desktools/files_tiles.h"
 #include "files_job.h"
 #include "files_metadata.h"
 #include <srvros/desk_shapes.h>

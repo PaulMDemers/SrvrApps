@@ -23,9 +23,7 @@ struct terminal_app {
     struct desk_terminal screen;
     struct desk_term_line lines[576],alternate[DESK_TERM_ROWS];
     struct desk_terminal_view view;
-    struct desk_ui toolbar;
     struct desk_dialog dialog;
-    struct desk_button buttons[4];
     struct desk_clipboard_client clipboard;
     char clipboard_store[DESK_CLIPBOARD_BYTES+1],copy[DESK_CLIPBOARD_BYTES+1];
     uint8_t input[INPUT_BYTES];unsigned input_head,input_size;
@@ -72,13 +70,12 @@ static int enqueue(const void *data,size_t size) {
     memcpy(app.input+position,data,first);memcpy(app.input,(const uint8_t *)data+first,size-first);
     app.input_size+=size;return 0;
 }
+static struct desk_rect viewport(int width,int height) {
+    return (struct desk_rect){8,8,width-16,height-42};
+}
 static void layout(void) {
     int w=app.window.width,h=app.window.height;
-    int button_width=(w-48)/4;if(button_width>84) button_width=84;
-    struct desk_command commands[9];unsigned count=terminal_commands(commands);
-    for(int i=0;i<4;i++) desk_button_configure(&app.buttons[i],(struct desk_rect){12+i*(button_width+8),12,button_width,28},desk_commands_enabled(commands,count,i+1));
-    desk_ui_layout_changed(&app.toolbar);desk_ui_focus(&app.toolbar,0);
-    desk_terminal_view_configure(&app.view,(struct desk_rect){12,50,w-24,h-86},1);
+    desk_terminal_view_configure(&app.view,viewport(w,h),1);
     if(app.master>=0) {
         struct srv_winsize size={.row=app.view.rows,.col=app.view.columns,
             .xpixel=app.view.columns*app.view.cell_width,.ypixel=app.view.rows*app.view.cell_height};
@@ -126,7 +123,6 @@ static void close_request(void) {
     if(app.closing || app.modal) return;
     if(!app.child || app.exited) { app.quit=1;return; }
     app.modal=1;desk_terminal_view_event(&app.view,(struct desk_widget_event){.type=DESK_WIDGET_FOCUS_OUT});
-    desk_ui_window_focus(&app.toolbar,0);
     const struct desk_dialog_choice choices[]={ {1,"Close",1},{2,"Cancel",1} };
     desk_dialog_open(&app.dialog,"Close this terminal?","The shell and its commands will receive hangup. Cancel returns to the session.",choices,2,2,2);
     desk_dialog_configure(&app.dialog,(struct desk_rect){0,0,app.window.width,app.window.height});
@@ -151,7 +147,7 @@ static void dialog_action(struct desk_action a) {
         }
     }
     else if(a.id==2) {
-        app.modal=0;desk_app_cancel_close(&app.window);desk_dialog_focus(&app.dialog,0);desk_ui_window_focus(&app.toolbar,1);
+        app.modal=0;desk_app_cancel_close(&app.window);desk_dialog_focus(&app.dialog,0);
         desk_terminal_view_event(&app.view,(struct desk_widget_event){.type=DESK_WIDGET_FOCUS_IN});app.window.dirty=1;
     }
 }
@@ -202,16 +198,11 @@ static void command(void *context,unsigned id) {
     else if(id==TERM_PAGE_UP || id==TERM_PAGE_DOWN) {
         desk_terminal_view_scroll(&app.view,(id==TERM_PAGE_UP?-1:1)*(int)app.view.rows*app.view.cell_height);app.window.dirty=1;
     } else if(id==TERM_FOLLOW) {desk_terminal_view_follow(&app.view);app.window.dirty=1;}
-    desk_ui_focus(&app.toolbar,0);
     desk_terminal_view_event(&app.view,(struct desk_widget_event){.type=app.modal?DESK_WIDGET_FOCUS_OUT:DESK_WIDGET_FOCUS_IN});
 }
 static void run_command(unsigned id) {
     struct desk_command commands[9];unsigned count=terminal_commands(commands);
     desk_commands_invoke(commands,count,id,command,NULL);
-}
-static void toolbar_action(struct desk_action action) {
-    if(action.flags&DESK_WIDGET_REDRAW)app.window.dirty=1;
-    if(action.flags&DESK_WIDGET_ACTIVATED)run_command(action.id);
 }
 static void keyboard(const struct srv_key_event *key) {
     if(app.modal) {dialog_action(desk_dialog_key(&app.dialog,key));return;}
@@ -226,11 +217,7 @@ static void keyboard(const struct srv_key_event *key) {
     }
 }
 static void menus(void) {
-    struct desk_command commands[9];unsigned count=terminal_commands(commands);
-    for(unsigned i=0;i<4;i++) {
-        int enabled=desk_commands_enabled(commands,count,i+1);
-        if(app.buttons[i].enabled!=enabled) {desk_button_configure(&app.buttons[i],app.buttons[i].frame,enabled);app.window.dirty=1;}
-    }
+    struct desk_command commands[9];terminal_commands(commands);
     struct desk_menu_item items[12]={{0,DESK_MENU_HEADING,"File",""}};unsigned used=1;
     const unsigned order[]={0,4,1,2,5,3,6,7,8};
     for(unsigned i=0;i<9;i++) {
@@ -280,8 +267,8 @@ wait_child:
 static void draw(struct desk_canvas *c) {
     struct desk_theme resolved=desk_app_theme(&app.window);const struct desk_theme *theme=&resolved;
     desk_fill(c,(struct desk_rect){0,0,c->width,c->height},theme->surface);
-    desk_ui_draw(c,&app.toolbar,theme);desk_terminal_view_draw(c,&app.view,theme,!app.exited && !(app.blink&1));
-    desk_label_draw(c,(struct desk_rect){12,c->height-28,c->width-24,24},theme->body,app.status,theme->muted);
+    desk_terminal_view_draw(c,&app.view,theme,!app.exited && !(app.blink&1));
+    desk_label_ellipsis(c,(struct desk_rect){8,c->height-28,c->width-16,24},theme->body,app.status,theme->muted);
     if(app.modal) desk_dialog_draw(c,&app.dialog,theme);
 }
 static int terminal_event(void *context,struct desk_app *window,struct desk_packet p) {
@@ -289,17 +276,15 @@ static int terminal_event(void *context,struct desk_app *window,struct desk_pack
     if(p.type==DESK_CONFIGURE) { layout();if(!app.started) start(); }
     else if(p.type==DESK_FOCUS) {
         desk_terminal_view_event(&app.view,(struct desk_widget_event){.type=p.value && !app.modal?DESK_WIDGET_FOCUS_IN:DESK_WIDGET_FOCUS_OUT});
-        if(app.modal) desk_dialog_focus(&app.dialog,p.value!=0);else desk_ui_window_focus(&app.toolbar,p.value!=0);app.window.dirty=1;
+        if(app.modal) desk_dialog_focus(&app.dialog,p.value!=0);
+        app.window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) menu_action(p.value);
     else if(p.type==DESK_KEY) { struct srv_key_event k;memcpy(&k,p.text,sizeof(k));keyboard(&k); }
     else if(p.type==DESK_POINTER) {
         struct desk_widget_event event={.type=p.value&DESK_POINTER_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,
             .x=p.x,.y=p.y,.down=(p.value&DESK_POINTER_LEFT)!=0,.pressed=(p.value&DESK_POINTER_PRESS)!=0};
         if(app.modal) dialog_action(desk_dialog_pointer(&app.dialog,event,srv_monotonic_us()));
-        else {
-            toolbar_action(desk_ui_pointer(&app.toolbar,event,srv_monotonic_us()));
-            if(desk_terminal_view_event(&app.view,event)) app.window.dirty=1;
-        }
+        else if(desk_terminal_view_event(&app.view,event)) app.window.dirty=1;
     } else if(p.type==DESK_SCROLL && !app.modal) {
         if(desk_terminal_view_scroll(&app.view,p.y)) app.window.dirty=1;
     } else if(p.type==DESK_CLIPBOARD_ACK || p.type==DESK_CLIPBOARD_DATA) {
@@ -314,9 +299,7 @@ int main(int argc,char **argv) {
         !strcmp(argument,"network-trial");
     app.master=-1;
     if(desk_terminal_init(&app.screen,app.lines,576,app.alternate,80,1)) return 1;
-    desk_terminal_view_init(&app.view,&app.screen);desk_ui_init(&app.toolbar);desk_dialog_init(&app.dialog);
-    static const char *labels[]={"New","Copy","Paste","Clear"};
-    for(int i=0;i<4;i++) desk_ui_add(&app.toolbar,i+1,DESK_CONTROL_BUTTON,&app.buttons[i],labels[i]);
+    desk_terminal_view_init(&app.view,&app.screen);desk_dialog_init(&app.dialog);
     desk_clipboard_init(&app.clipboard,app.clipboard_store);
     desk_connection_init(&app.connection);desk_runtime_init(&app.runtime,&app.connection);
     desk_log("deskterm: starting\n");if(desk_window_open(&app.connection,&app.window,"Terminal",820,500))return 1;

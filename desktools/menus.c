@@ -2,7 +2,7 @@
 #include <string.h>
 #include <srvros/desk_log.h>
 #include <srvros/desk_commands.h>
-enum { MENU_CLOSE=100,MENU_LOCATION,MENU_NEW_WINDOW,MENU_NEW_FOLDER,MENU_STANDARD,MENU_LARGER,MENU_SAVE_AS,MENU_QUIT,MENU_EDIT=200 };
+enum { MENU_CLOSE=100,MENU_LOCATION,MENU_NEW_WINDOW,MENU_NEW_FOLDER,MENU_STANDARD,MENU_LARGER,MENU_QUIT=107,MENU_EDIT=200 };
 static unsigned text_commands(const struct tool *t,struct desk_command commands[7]) {
     unsigned blocked=(t->modal || t->picker_mode || t->prompt_mode || t->info_mode)?DESK_MENU_DISABLED:0;
     unsigned busy=blocked|(t->job.busy?DESK_MENU_DISABLED:0);
@@ -191,7 +191,9 @@ void tool_menu_action(struct tool *t,unsigned id) {
         struct desk_text_buffer *text=id==MENU_LOCATION?&t->path_text:&t->name_text;
         desk_ui_focus(&t->ui,target);desk_text_buffer_select(text,0,text->length);t->window.dirty=1;
         if(t->role==DESK_APP_TEXT) tool_status(t,"Enter a file path, then press Enter to open it.");
-    } else if(id==MENU_STANDARD || id==MENU_LARGER) tool_dispatch(t,(struct desk_action){id==MENU_STANDARD?1:2,DESK_WIDGET_ACTIVATED});
+    } else if(id==MENU_STANDARD || id==MENU_LARGER) {
+        t->body_size=id==MENU_STANDARD?16:20;tool_layout(t);desk_edit_reveal(&t->body);
+    }
     else tool_dispatch(t,(struct desk_action){id,DESK_WIDGET_ACTIVATED});
 }
 
@@ -209,16 +211,23 @@ void tool_context_open(struct tool *t,int x,int y,int keyboard) {
         if(!target && !files && t->role==DESK_APP_FILES) files=1;
         if(files) {
             struct desk_rect row=desk_list_row_rect(&t->table.body,t->table.body.selected);
-            x=t->table.body.frame.x+24;y=row.h>0?row.y+row.h:t->table.body.frame.y+16;
+            if(t->grid_mode) {
+                row=(struct desk_rect){t->grid.frame.x,t->grid.frame.y,0,16};
+                for(int i=0;i<t->grid.collection.used;i++)
+                    if(t->tiles[i].item.id==(uint64_t)t->table.body.selected+1)row=t->tiles[i].frame;
+            }
+            x=row.x+24;y=row.h>0?row.y+row.h:t->table.body.frame.y+16;
         }
         else if(target) {
             struct desk_edit *e=edit_target(t,&target);x=e->frame.x+16;y=e->frame.y+24;
         }
     } else {
-        if(t->role==DESK_APP_FILES && desk_widget_contains(t->table.body.frame,x,y)) {
+        if(t->role==DESK_APP_FILES && desk_widget_contains(t->grid_mode?t->grid.collection.frame:t->table.body.frame,x,y)) {
             if(t->job.busy || !t->table.body.enabled) return;
-            int index=desk_list_index_at(&t->table.body,x,y);
-            if(desk_widget_contains(t->table.body.scroll.track,x,y)) return;
+            int index=t->grid_mode?tool_files_grid_at(t,x,y):desk_list_index_at(&t->table.body,x,y);
+            if(!t->grid_mode && desk_widget_contains(t->table.body.scroll.track,x,y)) return;
+            t->grid_last=t->grid_pressed=-1;
+            desk_button_configure(&t->buttons[4],t->buttons[4].frame,!tool_files_on_ssd(t) && t->window.width>=480 && index>=0);
             desk_list_select(&t->table.body,index);t->table.header_focus=0;desk_ui_focus(&t->ui,TOOL_LIST);files=1;
         } else if(t->search_open && desk_widget_contains(t->search.query.frame,x,y) && t->search.query.enabled) {
             t->search_focus=1;tool_content_focus(t,t->window.focused);target=TOOL_FIND_QUERY;desk_ui_focus(&t->search.ui,DESK_SEARCH_QUERY_FIELD);

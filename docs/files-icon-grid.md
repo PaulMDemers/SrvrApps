@@ -6,7 +6,15 @@ Files on Windows and Linux now opens in Icons view. List remains available for c
 
 The primary target is the standalone SDL3 Files application on Windows and Linux. Its entry is `desktop/files.c`, which selects `desktop/files_common.h` or `desktop/linux/files_common.h`. Files shares one browser implementation across both hosts, using a collection view for all layouts. The platform list still tracks the current item for activation, rename and incremental name search. Find keeps its separate list layout in `desktop/files_layout.h`. Windows enumerates with FindFirstFileW and renames with MoveFileW. Linux uses opendir, readdir and lstat. Both support folder creation and opening and cap displayed entries at 512. Linux already uses renameat2 with RENAME_NOREPLACE. Preserve that collision protection and its existing conflict smoke coverage.
 
-The secondary native application is desktools/files_app.c. It already provides a table, history, sorting, paged listings and file actions. Native operations use the OS file worker with documented restrictions in desktools/files_app.c, including individual file transfers up to 16 MiB and empty-folder restrictions for some changes. Preserve these behaviors until the native grid is separately integrated and tested against the matched OS. Runtime and transport policy belong to SrvrOS.
+Native SrvrOS Files also opens in Icons view. [Files](../desktools/files_app.c)
+and its [collection view](../desktools/files_grid.h) share the desktop tile
+renderer, with a compact List and a sortable Details table. Ctrl+1, Ctrl+2
+and Ctrl+3 switch views. Find filters the current directory page on Enter
+or Refresh. Click a parent in the path to visit it, or use Ctrl+L to edit.
+The last 24 locations retain their selection, scroll position and filter.
+The native file worker handles paging, identity checks, individual transfers
+up to 16 MiB and restrictions on changing nonempty folders. Use Ctrl+Space
+to mark files for a desktop drop. More opens the native file actions.
 
 The sibling SrvrUI already provides `include/srvros/desk_collection.h` and `desk_collection_view.h`. The collection accepts caller-owned visible slots and selection IDs, fixed-height rows and columns, model callbacks, hit testing, scrolling, keyboard input and selection. Register the view with DESK_CONTROL_COLLECTION through desk_ui_add. Supply a draw callback for file tiles and reconfigure on resize. Size slot storage for partially visible rows and call desk_collection_refresh after model changes. IDs must be unique and stable across sorting. The view multiple setting toggles selection on taps. The collection key handler moves focus with arrows, Home, End and Page keys. Add app handling for conventional Ctrl and Shift ranges and Ctrl+A, as the view key handler returns early for Ctrl, Meta and Alt.
 
@@ -22,7 +30,7 @@ GNOME Files documents grid and list sorting, path navigation, and copying or mov
 
 ## Phase 1 — Browse in a grid (implemented)
 
-The shared [browser](../desktop/files.c) lays out [tiles](../desktop/files_tiles.h) by available width. Two-line names wrap at word boundaries where possible. The selected name appears in the status line. Folders sort first and each sorted entry points back to its original platform path. A listing change rebuilds the grid and restores selection by name within that directory.
+The shared [browser](../desktop/files.c) lays out [tiles](../desktools/files_tiles.h) by available width. Two-line names wrap at word boundaries where possible. The selected name appears in the status line. Folders sort first and each sorted entry points back to its original platform path. A listing change rebuilds the grid and restores selection by name within that directory.
 
 Icons and List share activation, filter and rename behavior. Back and Forward keep up to 24 locations with selection, filter and scroll state. Press Alt+Left or Alt+Right to travel through history and F5 to reload. Refresh reports incomplete or capped results. The 512-entry limit remains.
 

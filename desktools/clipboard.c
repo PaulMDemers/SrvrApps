@@ -9,10 +9,11 @@ static struct desk_edit *target(struct tool *t,unsigned id) {
     if(t->prompt_mode) return NULL;
     if(id==TOOL_PICK_LOCATION || id==TOOL_PICK_NAME) return t->picker_mode?(id==TOOL_PICK_LOCATION?&t->picker.location:&t->picker.name):NULL;
     if(t->picker_mode) return NULL;
+    if(id==TOOL_QUICK_FIND)return !t->search_open?&t->quick_find:NULL;
     if(id==TOOL_REPLACEMENT) return t->search_open && t->search_focus && t->search.replacing?&t->search.with:NULL;
     if(id==TOOL_FIND_QUERY) return t->search_open && t->search_focus?&t->search.query:NULL;
     if(t->search_open && t->search_focus) return NULL;
-    return id==TOOL_BODY?&t->body:id==TOOL_PATH?&t->path:id==TOOL_NAME?&t->name:NULL;
+    return id==TOOL_BODY?&t->body:id==TOOL_PATH?&t->path:id==TOOL_NAME?&t->name:id==TOOL_FILTER?&t->filter:NULL;
 }
 void tool_clipboard_action(struct tool *t,struct desk_action a) {
     unsigned operation=a.flags&(DESK_EDIT_COPY|DESK_EDIT_CUT|DESK_EDIT_PASTE);

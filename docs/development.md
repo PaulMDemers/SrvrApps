@@ -57,15 +57,16 @@ compiler generations.
 
 | Area | Focused host targets from SrvrOS |
 | --- | --- |
+| Text layout and editing | `make test-tool-text-layout test-tool-text-history test-text-replace` |
 | Files and the shared file worker | `make test-files test-file-service` |
 | Settings and preferences | `make test-settings test-preferences` |
 | System and Network Utility | `make test-system test-network-app` |
 | Preview, Sketch and Help | `make test-preview-app test-sketch-app test-help-app` |
-| Clock, Calculator and Find Files | `make test-clock-app test-calculator-app test-file-search` |
+| Clock, Calculator and Find Files | `make test-clock-app test-calculator-app test-find-app test-file-search` |
 | Desktop runtime or several apps | `make test-desktop` |
 
 ```sh
-tools/host-env.sh make -j2 all
+tools/host-env.sh make -j2 all test-native-app-bundles
 tools/host-env.sh python3 tools/desktop_apps_smoke.py
 ```
 

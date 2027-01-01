@@ -73,6 +73,38 @@ void tool_text_history_release(struct tool *t) {
     t->body_history=NULL;t->body_history_owned=0;t->body_text.journal=NULL;
     t->body_text.history=0;
 }
+static void text_controls(struct tool *t) {
+    static const struct desk_menu_item actions[]={
+        {TOOL_NEW,0,"New","Ctrl-N"},{TOOL_OPEN,0,"Open","Ctrl-O"},
+        {TOOL_SAVE,0,"Save","Ctrl-S"},{MENU_SAVE_AS,0,"Save As","Ctrl-Shift-S"},
+        {TOOL_FIND,0,"Find","Ctrl-F"},{TOOL_REPLACE,0,"Replace","Ctrl-H"}
+    };
+    desk_toolbar_init(&t->text_tools,&t->ui,actions,sizeof(actions)/sizeof(*actions),TOOL_TEXT_MORE);
+    desk_edit_init(&t->quick_find,&t->search.text,0);
+    desk_button_centered(&t->find_next,1);
+    desk_ui_add(&t->ui,TOOL_QUICK_FIND,DESK_CONTROL_EDIT,&t->quick_find,"Find text");
+    desk_ui_add(&t->ui,TOOL_FIND_NEXT,DESK_CONTROL_BUTTON,&t->find_next,"Find next");
+    desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
+    desk_ui_add(&t->ui,TOOL_BODY,DESK_CONTROL_EDIT,&t->body,NULL);
+}
+void tool_text_layout(struct tool *t) {
+    int w=t->window.width,h=t->window.height;
+    int busy=t->job.busy,read_busy=busy && t->job.request.operation==DESK_FILE_READ;
+    int replacing=t->search_open && t->search.replacing;
+    struct desk_toolbar *tools=&t->text_tools;
+    desk_toolbar_layout(tools,(struct desk_rect){16,10,w-32,30},&desk_font_16,6);
+    if(replacing || busy) {
+        for(unsigned i=0;i<tools->count;i++)
+            desk_button_configure(&tools->buttons[i],replacing?(struct desk_rect){0}:tools->buttons[i].frame,0);
+        desk_button_configure(&tools->more,replacing?(struct desk_rect){0}:tools->more.frame,0);
+    }
+    desk_edit_configure(&t->path,replacing?(struct desk_rect){0}:(struct desk_rect){16,44,w-32,32},&desk_font_16,!read_busy && !replacing);
+    desk_edit_configure(&t->quick_find,t->search_open?(struct desk_rect){0}:(struct desk_rect){64,80,w-184,32},&desk_font_16,!read_busy && !t->search_open);
+    desk_button_configure(&t->find_next,t->search_open?(struct desk_rect){0}:(struct desk_rect){w-112,80,96,32},!read_busy && !t->search_open);
+    int top=replacing?168:t->search_open?160:120;
+    if(t->search_open)desk_searchbar_configure(&t->search,(struct desk_rect){16,replacing?16:80,w-32,replacing?144:72},!read_busy);
+    desk_edit_configure(&t->body,(struct desk_rect){16,top,w-32,h-42-top},t->body_size==20?&desk_font_20:&desk_font_16,!read_busy);
+}
 void tool_text_init(struct tool *t,const char *path,struct desk_file_identity identity) {
     desk_searchbar_init(&t->search);desk_edit_scrollbars(&t->body,1);
     uint64_t timing=tool_timing_begin(t->role,t->window.window,"text-history-init");
@@ -84,11 +116,7 @@ void tool_text_init(struct tool *t,const char *path,struct desk_file_identity id
     desk_log("desktools: text history=%s\n",t->body_history?"multi-step":"single-step");
     char initial[DESK_FILE_PATH];snprintf(initial,sizeof(initial),"%s/Untitled.txt",desk_home());
     desk_text_buffer_set(&t->path_text,initial,strlen(initial));
-    desk_ui_add(&t->ui,TOOL_NEW,DESK_CONTROL_BUTTON,&t->buttons[0],"New");
-    desk_ui_add(&t->ui,TOOL_OPEN,DESK_CONTROL_BUTTON,&t->buttons[1],"Open");
-    desk_ui_add(&t->ui,TOOL_SAVE,DESK_CONTROL_BUTTON,&t->buttons[2],"Save");
-    desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
-    desk_ui_add(&t->ui,TOOL_BODY,DESK_CONTROL_EDIT,&t->body,NULL);
+    text_controls(t);
     tool_status(t,"Type a document. Ctrl-S saves; Tab moves between controls.");
     if(path && path[0]) {
         if(desk_text_buffer_set(&t->path_text,path,strlen(path))<0) tool_status(t,"This path is too long.");
@@ -110,7 +138,15 @@ void tool_text_request(struct tool *t,int pending) {
     if(tool_modified(t)) tool_dialog(t,1);else continue_action(t);
 }
 void tool_text_action(struct tool *t,struct desk_action a) {
-    if(a.id==TOOL_FIND_QUERY && (a.flags&DESK_WIDGET_CHANGED)) tool_text_search_step(t,0,1);
+    if(a.id==TOOL_QUICK_FIND && (a.flags&DESK_EDIT_SUBMIT))tool_text_search_step(t,0,0);
+    if((a.id==TOOL_FIND_QUERY || (a.id==TOOL_QUICK_FIND && t->search.text.length)) && (a.flags&DESK_WIDGET_CHANGED))
+        tool_text_search_step(t,0,1);
+    if(a.id==TOOL_TEXT_MORE && (a.flags&DESK_WIDGET_ACTIVATED)) {
+        struct desk_rect r=t->text_tools.more.frame;
+        desk_popup_open(&t->context,t->text_tools.overflow,t->text_tools.overflow_count,
+                        r.x,r.y+r.h,(struct desk_rect){0,0,t->window.width,t->window.height},&desk_font_16,1);
+        t->window.dirty=1;return;
+    }
     if(a.flags&DESK_WIDGET_ACTIVATED) {
         if(a.id==TOOL_FIND) tool_text_search_open(t);
         if(a.id==TOOL_REPLACE) tool_text_replace_open(t);

@@ -7,6 +7,7 @@
 #include <srvros/desk_runtime.h>
 #include <srvros/desk_commands.h>
 #include <srvros/desk_ui.h>
+#include <srvros/desk_flow.h>
 #include <srvros/desk_file_picker.h>
 #include <srvros/desk_chooser.h>
 #include <srvros/desk_listing.h>
@@ -20,6 +21,10 @@
 #include <string.h>
 
 enum { VIEW_OPEN=1,VIEW_CANCEL,VIEW_FIT,VIEW_ACTUAL,VIEW_OUT,VIEW_IN,VIEW_IMAGE,VIEW_CLOSE,VIEW_SKETCH,VIEW_QUIT };
+enum { VIEW_ONE=65536,VIEW_IDLE_US=2000000 };
+static const unsigned tool_ids[]={VIEW_OPEN,VIEW_CANCEL,VIEW_FIT,VIEW_ACTUAL,VIEW_OUT,VIEW_IN,VIEW_SKETCH};
+static const char *const labels[]={"Open","Cancel","Fit","100%","−","+","Sketch"};
+enum { TOOL_COUNT=sizeof(tool_ids)/sizeof(*tool_ids) };
 struct preview_app {
     struct desk_app window;
     struct desk_connection connection;
@@ -30,7 +35,10 @@ struct preview_app {
     int dialog_separate,service_registered;
     struct desk_open_document open_request;
     struct desk_ui ui;
-    struct desk_button buttons[6];
+    struct desk_button buttons[TOOL_COUNT];
+    struct desk_rect panel;
+    uint64_t hide_at;
+    int visible,hover,keyboard;
     struct desk_image view;
     struct desk_image_job image_job;
     struct desk_file_job file_job;
@@ -49,34 +57,97 @@ struct preview_app {
     int file_ready,picker_open,quit,started,title_dirty;
 };
 static struct preview_app app;
-static void status(const char *message) { snprintf(app.status,sizeof(app.status),"%s",message);app.window.dirty=1; }
+static void initialize(void) {
+    desk_ui_init(&app.ui);desk_image_init(&app.view);desk_image_job_init(&app.image_job);desk_picker_init(&app.picker);
+    desk_chooser_init(&app.chooser,&app.picker,&app.file_job,app.entries,app.items,app.details);
+    /* Later controls get pointer input first, above the image. */
+    desk_ui_add(&app.ui,VIEW_IMAGE,DESK_CONTROL_IMAGE,&app.view,"Image");
+    for(unsigned i=0;i<TOOL_COUNT;i++) {
+        desk_button_centered(&app.buttons[i],1);
+        desk_ui_add(&app.ui,tool_ids[i],DESK_CONTROL_BUTTON,&app.buttons[i],labels[i]);
+    }
+}
+/* Fit can enlarge a small image. Preserve the widget's fit mode so the
+ * next resize still measures the original pixels, even after enlargement. */
+static uint32_t view_scale(void) {
+    const struct desk_image *v=&app.view;
+    if(!v->fit || !v->pixels || v->scale<VIEW_ONE || v->frame.w<=2 || v->frame.h<=2) return v->scale;
+    uint32_t sx=(uint32_t)(v->frame.w-2)*VIEW_ONE/v->width;
+    uint32_t sy=(uint32_t)(v->frame.h-2)*VIEW_ONE/v->height;
+    uint32_t scale=sx<sy?sx:sy;
+    return scale>4*VIEW_ONE?4*VIEW_ONE:scale;
+}
+static unsigned zoom(int direction) {
+    uint32_t scale=view_scale();
+    if(direction>0 && scale>=4*VIEW_ONE) return 0;
+    /* Advance to the first explicit step at or above enlarged fit before
+     * stepping down, or to the first step strictly above it for zoom in. */
+    unsigned changed=0;
+    while(app.view.scale<scale) {
+        unsigned step=desk_image_zoom(&app.view,1);
+        if(!step) break;
+        changed|=step;
+    }
+    if(direction<0 || app.view.scale==scale) changed|=desk_image_zoom(&app.view,direction);
+    return changed;
+}
 static unsigned preview_commands(struct desk_command commands[9]) {
     unsigned modal=app.picker_open?DESK_MENU_DISABLED:0;
     unsigned empty=modal|(!app.pixels?DESK_MENU_DISABLED:0);
     unsigned busy=app.image_job.busy || app.image_job.retiring_pid || app.file_job.busy;
+    uint32_t scale=view_scale();
     const struct desk_command values[]={
         {VIEW_OPEN,modal|(busy?DESK_MENU_DISABLED:0),0x12,SRV_KEY_CTRL,"Open image…","Ctrl-O"},
         {VIEW_CANCEL,modal|(!app.image_job.busy?DESK_MENU_DISABLED:0),SRV_KEY_ESCAPE,0,"Cancel opening","Esc"},
         {VIEW_FIT,empty|(app.view.fit?DESK_MENU_CHECKED:0),0,0,"Fit in window","0"},
         {VIEW_ACTUAL,empty|(!app.view.fit && app.view.scale==65536?DESK_MENU_CHECKED:0),0,0,"Actual size","1"},
-        {VIEW_OUT,empty|(app.view.scale<=4096?DESK_MENU_DISABLED:0),0,0,"Zoom out","−"},
-        {VIEW_IN,empty|(app.view.scale>=262144?DESK_MENU_DISABLED:0),0,0,"Zoom in","+"},
+        {VIEW_OUT,empty|(scale<=4096?DESK_MENU_DISABLED:0),0,0,"Zoom out","−"},
+        {VIEW_IN,empty|(scale>=4*VIEW_ONE?DESK_MENU_DISABLED:0),0,0,"Zoom in","+"},
         {VIEW_CLOSE,modal,0x1a,SRV_KEY_CTRL,"Close window","Ctrl-W"},
         {VIEW_SKETCH,empty|(app.image_job.busy?DESK_MENU_DISABLED:0),0x08,SRV_KEY_CTRL,"Edit in Sketch","Ctrl-E"},
         {VIEW_QUIT,0,0x14,SRV_KEY_CTRL,"Quit Preview","Ctrl-Q"}};
     memcpy(commands,values,sizeof(values));return 9;
 }
-static void layout(void) {
-    int w=app.window.width,h=app.window.height,x=12;
+static void place_tools(void) {
+    int w=app.window.width,h=app.window.height;
     struct desk_command commands[9];unsigned count=preview_commands(commands);
-    static const int small[]={54,54,36,36,28,28},large[]={72,72,60,60,36,36};
-    for(unsigned i=0;i<6;i++) {
-        int width=w<420?small[i]:large[i];
-        int enabled=desk_commands_enabled(commands,count,i+1);
-        desk_button_configure(&app.buttons[i],(struct desk_rect){x,12,width,28},enabled);x+=width+4;
+    struct desk_rect frames[TOOL_COUNT]={{0}};
+    unsigned first=app.image_job.busy?1:0; /* Cancel replaces Open while loading. */
+    if(!app.pixels) frames[first]=(struct desk_rect){(w-120)/2,h/2+35,120,36};
+    else if(app.visible) {
+        static const int widths[]={80,80,52,74,36,36,86};
+        int compact=w<480,width=compact?244:464,height=compact?85:48;
+        app.panel=(struct desk_rect){(w-width)/2,h-height-16,width,height};
+        int x=app.panel.x+8,y=app.panel.y+8;
+        for(unsigned i=0;i<TOOL_COUNT;i++) {
+            if(i<2 && i!=first) continue;
+            if(compact && tool_ids[i]==VIEW_OUT) { x=app.panel.x+8;y+=37; }
+            frames[i]=(struct desk_rect){x,y,widths[i],32};x+=widths[i]+5;
+        }
     }
-    app.ui.controls[1].label=w<420?"Stop":"Cancel";
-    desk_image_configure(&app.view,(struct desk_rect){12,52,w-24,h-112},1);
+    for(unsigned i=0;i<TOOL_COUNT;i++)
+        desk_button_configure(&app.buttons[i],frames[i],desk_commands_enabled(commands,count,tool_ids[i]));
+}
+static void reveal(uint64_t now) {
+    app.hide_at=now+VIEW_IDLE_US;
+    if(!app.visible) { app.visible=1;place_tools();app.window.dirty=1; }
+}
+static void status(const char *message) {
+    snprintf(app.status,sizeof(app.status),"%s",message);
+    if(*message && app.pixels) reveal(srv_monotonic_us());
+    app.window.dirty=1;
+}
+static void overlay_tick(uint64_t now) {
+    if(!app.pixels || !app.visible || app.picker_open || app.image_job.busy || app.hover ||
+       desk_ui_captured(&app.ui) || (app.keyboard && app.ui.focus>0) || now<app.hide_at) return;
+    app.visible=0;app.status[0]=0;place_tools();desk_ui_focus(&app.ui,VIEW_IMAGE);
+    app.window.dirty=1;
+}
+static void layout(void) {
+    int w=app.window.width,h=app.window.height;
+    desk_image_configure(&app.view,(struct desk_rect){0,0,w,h},app.pixels!=NULL);
+    app.visible=1;app.hover=app.keyboard=0;app.hide_at=srv_monotonic_us()+VIEW_IDLE_US;
+    place_tools();
     desk_ui_layout_changed(&app.ui);desk_ui_window_focus(&app.ui,app.window.focused && !app.picker_open);
     desk_picker_configure(&app.picker,(struct desk_rect){0,0,w,h});
     app.window.dirty=1;
@@ -108,7 +179,7 @@ static void image_finish(int result) {
             desk_image_pixels_release(app.pixels,app.view.width,app.view.height);app.pixels=pixels;strcpy(app.path,app.pending_path);app.title_dirty=1;
             app.displayed_identity=(struct desk_file_identity){app.image_job.response.file.device,app.image_job.response.file.inode};
             desk_image_set(&app.view,pixels,app.image_job.response.width,app.image_job.response.height);
-            status("Drag or scroll to pan · + / − zoom · 0 fits · 1 shows actual size");
+            status("");
             desk_log("deskview: loaded path=%s width=%u height=%u bytes=%u\n",app.path,app.view.width,app.view.height,app.image_job.response.length);
         }
     }
@@ -191,19 +262,23 @@ static void action(struct desk_action a) {
         if(a.id!=VIEW_IMAGE && !desk_commands_enabled(commands,count,a.id))return;
     }
     if(a.flags&DESK_WIDGET_REDRAW) app.window.dirty=1;
-    if(a.id==VIEW_IMAGE && a.flags&DESK_WIDGET_CHANGED)
-        desk_log("deskview: view scale=%u fit=%d x=%d y=%d\n",app.view.scale,app.view.fit,app.view.offset_x,app.view.offset_y);
+    if(a.id==VIEW_IMAGE && a.flags&DESK_WIDGET_CHANGED) {
+        place_tools();
+        desk_log("deskview: view scale=%u fit=%d x=%d y=%d\n",view_scale(),app.view.fit,app.view.offset_x,app.view.offset_y);
+    }
     if(!(a.flags&DESK_WIDGET_ACTIVATED)) return;
+    reveal(srv_monotonic_us());
+    if(!app.image_job.busy) app.status[0]=0;
     if(a.id==VIEW_OPEN) { picker_open();return; }
     if(a.id==VIEW_SKETCH) { edit_in_sketch();return; }
     if(a.id==VIEW_CLOSE || a.id==VIEW_QUIT) { app.quit=1;return; }
     if(a.id==VIEW_CANCEL) { desk_image_job_cancel(&app.image_job);status("Opening canceled. The current image was kept.");layout(); }
     else if(a.id==VIEW_FIT) desk_image_fit(&app.view);
     else if(a.id==VIEW_ACTUAL) desk_image_actual(&app.view);
-    else if(a.id==VIEW_IN) desk_image_zoom(&app.view,1);
-    else if(a.id==VIEW_OUT) desk_image_zoom(&app.view,-1);
-    app.window.dirty=1;desk_ui_focus(&app.ui,VIEW_IMAGE);
-    desk_log("deskview: action=%u scale=%u fit=%d x=%d y=%d\n",a.id,app.view.scale,app.view.fit,app.view.offset_x,app.view.offset_y);
+    else if(a.id==VIEW_IN) zoom(1);
+    else if(a.id==VIEW_OUT) zoom(-1);
+    place_tools();app.window.dirty=1;desk_ui_focus(&app.ui,VIEW_IMAGE);
+    desk_log("deskview: action=%u scale=%u fit=%d x=%d y=%d\n",a.id,view_scale(),app.view.fit,app.view.offset_x,app.view.offset_y);
 }
 static void command(void *context,unsigned id) {
     (void)context;action((struct desk_action){id,DESK_WIDGET_ACTIVATED});
@@ -213,6 +288,17 @@ static void key(const struct srv_key_event *k) {
     unsigned id=desk_commands_key(commands,count,k);
     if(id && desk_commands_invoke(commands,count,id,command,NULL))return;
     if(app.picker_open) {picker_action(desk_picker_key(&app.picker,k));return;}
+    if(app.pixels && (k->flags&SRV_KEY_DOWN_EVENT) && !(k->modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META))) {
+        reveal(srv_monotonic_us());
+        if(k->usage==SRV_KEY_TAB) app.keyboard=1;
+        if(k->codepoint=='+' || k->codepoint=='=' || k->codepoint=='-' || k->codepoint=='0' || k->codepoint=='1') {
+            unsigned flags=desk_ui_focus(&app.ui,VIEW_IMAGE);
+            if(k->codepoint=='0') flags|=desk_image_fit(&app.view);
+            else if(k->codepoint=='1') flags|=desk_image_actual(&app.view);
+            else flags|=zoom(k->codepoint=='-'?-1:1);
+            action((struct desk_action){VIEW_IMAGE,flags});return;
+        }
+    }
     action(desk_ui_key(&app.ui,k));
 }
 static void menus(void) {
@@ -226,19 +312,44 @@ static void menus(void) {
     }
     desk_app_menus(&app.window,items,count);desk_app_menu_tick(&app.window);
 }
+static void centered(struct desk_canvas *c,struct desk_rect r,const struct desk_font *font,const char *text,uint32_t color) {
+    int width=desk_text_width(font,text);
+    if(width<r.w) { r.x+=(r.w-width)/2;r.w=width; }
+    r.y+=(r.h-font->line_height)/2;
+    desk_label_ellipsis(c,r,font,text,color);
+}
 static void draw(struct desk_canvas *c) {
-    struct desk_theme resolved=desk_app_theme(&app.window);const struct desk_theme *t=&resolved;desk_fill(c,(struct desk_rect){0,0,c->width,c->height},t->surface);desk_ui_draw(c,&app.ui,t);
+    struct desk_theme t=desk_app_theme(&app.window);
     if(!app.pixels) {
-        int y=app.view.frame.y+app.view.frame.h/2-24;
-        desk_label_draw(c,(struct desk_rect){28,y,c->width-56,30},&desk_font_20,"Open an image",t->text);
-        desk_label_draw(c,(struct desk_rect){28,y+32,c->width-56,24},t->body,"PNG · JPEG · BMP",t->muted);
+        desk_fill(c,c->clip,t.surface);
+        const char *message=app.status[0]?app.status:"PNG, JPEG or BMP";
+        int width=desk_text_width(t.body,message);
+        if(width>c->width-24) width=c->width-24;
+        int height=desk_text_block_height(t.body,message,width,3);
+        int y=c->height/2+12-height;
+        centered(c,(struct desk_rect){8,y-40,c->width-16,32},t.heading,"Open an image",t.text);
+        desk_text_block_draw(c,(struct desk_rect){(c->width-width)/2,y,width,height},t.body,message,t.muted);
+    } else {
+        struct desk_image view=app.view;view.scale=view_scale();
+        struct desk_theme background=t; background.accent=background.border=background.track=0x19212a;
+        desk_image_draw(c,&view,&background);
+        if(app.visible) {
+            struct desk_rect r=app.panel;
+            desk_theme_glass(c,r,0x222c37,0x111924,240,12);
+            char level[16];snprintf(level,sizeof(level),"%u%%",(view.scale*100u+VIEW_ONE/2)/VIEW_ONE);
+            centered(c,(struct desk_rect){r.x+r.w-64,r.y+r.h-40,60,32},t.body,level,0xffffff);
+            if(app.status[0]) {
+                int width=desk_text_width(t.body,app.status);
+                if(width>c->width-40) width=c->width-40;
+                int height=desk_text_block_height(t.body,app.status,width,3);
+                r=(struct desk_rect){(c->width-width)/2,r.y-height-12,width,height};
+                desk_theme_glass(c,(struct desk_rect){r.x-12,r.y-6,width+24,height+12},0x222c37,0x111924,240,8);
+                desk_text_block_draw(c,r,t.body,app.status,0xffffff);
+            }
+        }
     }
-    char detail[128];
-    if(app.pixels) snprintf(detail,sizeof(detail),"%u × %u pixels · %u%% · %s",app.view.width,app.view.height,(app.view.scale*100u+32768)/65536,app.view.fit?"Fit":"Zoom");
-    else strcpy(detail,"Preview");
-    desk_label_draw(c,(struct desk_rect){12,c->height-50,c->width-24,24},t->body,detail,t->text);
-    desk_label_draw(c,(struct desk_rect){12,c->height-26,c->width-24,24},t->body,app.status,t->muted);
-    if(app.picker_open && !app.dialog_separate) desk_picker_draw(c,&app.picker,t);
+    for(unsigned i=0;i<TOOL_COUNT;i++) desk_button_draw(c,&app.buttons[i],labels[i],&t);
+    if(app.picker_open && !app.dialog_separate) desk_picker_draw(c,&app.picker,&t);
 }
 static void dialog_event(struct desk_packet p) {
     desk_picker_focus(&app.picker,app.dialog.window.focused);
@@ -291,6 +402,7 @@ static int preview_event(void *context,struct desk_app *window,struct desk_packe
         layout();desk_ui_focus(&app.ui,VIEW_IMAGE);
         if(!app.started) { app.started=1;if(app.initial_path[0])load_image(app.initial_path,app.initial_identity); }
     } else if(p.type==DESK_FOCUS) {
+        if(!p.value) app.hover=app.keyboard=0;
         if(app.picker_open) desk_picker_focus(&app.picker,p.value!=0);else desk_ui_window_focus(&app.ui,p.value!=0);app.window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) action((struct desk_action){p.value,DESK_WIDGET_ACTIVATED});
     else if(p.type==DESK_KEY) { struct srv_key_event k;memcpy(&k,p.text,sizeof(k));key(&k); }
@@ -298,21 +410,29 @@ static int preview_event(void *context,struct desk_app *window,struct desk_packe
         struct desk_widget_event e={.type=p.value&DESK_POINTER_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,
             .x=p.x,.y=p.y,.down=(p.value&DESK_POINTER_LEFT)!=0,.pressed=(p.value&DESK_POINTER_PRESS)!=0};
         if(app.picker_open) picker_action(desk_picker_pointer(&app.picker,e,srv_monotonic_us()));
-        else action(desk_ui_pointer(&app.ui,e,srv_monotonic_us()));
+        else {
+            uint64_t now=srv_monotonic_us();
+            app.keyboard=0;
+            /* A press on the unobscured image must never hit a hidden tool. */
+            if(app.pixels && (app.visible || (p.value&DESK_POINTER_HOVER))) reveal(now);
+            app.hover=app.visible && app.pixels && e.type!=DESK_WIDGET_CANCEL && desk_widget_contains(app.panel,p.x,p.y);
+            if(app.hover && e.pressed) {
+                unsigned i=0;
+                while(i<TOOL_COUNT && !(app.buttons[i].enabled && desk_widget_contains(app.buttons[i].frame,p.x,p.y))) i++;
+                if(i==TOOL_COUNT) return 0;
+            }
+            action(desk_ui_pointer(&app.ui,e,now));
+        }
     } else if(p.type==DESK_SCROLL) {
         if(app.picker_open) picker_action(desk_picker_scroll(&app.picker,p.width,p.height,p.y));
-        else action(desk_ui_scroll(&app.ui,p.width,p.height,p.x,p.y));
+        else { reveal(srv_monotonic_us());action(desk_ui_scroll(&app.ui,p.width,p.height,p.x,p.y)); }
     } else if(p.type==DESK_CLIPBOARD_ACK || p.type==DESK_CLIPBOARD_DATA) {
         int done=desk_clipboard_receive(&app.clipboard,&p);if(done) clipboard_finish(done);
     } else if(p.type==DESK_CLOSE_REQUEST) app.quit=1;
     return app.quit?1:0;
 }
 int main(int argc,char **argv) {
-    desk_ui_init(&app.ui);desk_image_init(&app.view);desk_image_job_init(&app.image_job);desk_picker_init(&app.picker);desk_clipboard_init(&app.clipboard,app.clipboard_data);
-    desk_chooser_init(&app.chooser,&app.picker,&app.file_job,app.entries,app.items,app.details);
-    static const char *labels[]={"Open","Cancel","Fit","1:1","−","+"};
-    for(unsigned i=0;i<6;i++) { desk_button_centered(&app.buttons[i],1);desk_ui_add(&app.ui,i+1,DESK_CONTROL_BUTTON,&app.buttons[i],labels[i]); }
-    desk_ui_add(&app.ui,VIEW_IMAGE,DESK_CONTROL_IMAGE,&app.view,NULL);status("Open an image with Ctrl-O, or choose one in Files.");
+    initialize();desk_clipboard_init(&app.clipboard,app.clipboard_data);
     desk_connection_init(&app.connection);desk_runtime_init(&app.runtime,&app.connection);
     const char *path=srv_bundle_launch_argument(argc,argv,"preview");app.initial_path=path?path:"";
     if(*app.initial_path && desk_identity_parse(getenv(DESK_DOCUMENT_ID_ENV),&app.initial_identity))return 1;
@@ -338,6 +458,9 @@ int main(int argc,char **argv) {
             desk_open_document_finish(&app.open_request,accepted);
             desk_log("deskview: open-document accepted=%u\n",accepted);
         }
+        uint64_t now=srv_monotonic_us();
+        overlay_tick(now);
+        if(app.pixels && app.visible && now<app.hide_at) desk_runtime_deadline(&app.runtime,app.hide_at);
         dialog_tick();menus();struct desk_canvas canvas;if(desk_app_canvas(&app.window,&canvas)==1) { draw(&canvas);desk_app_present(&app.window); }
         desk_runtime_file_job(&app.runtime,&app.file_job);
         desk_runtime_image_job(&app.runtime,&app.image_job);

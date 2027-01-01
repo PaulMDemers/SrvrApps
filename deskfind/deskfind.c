@@ -7,6 +7,7 @@
 #include <srvros/desk_file_search.h>
 #include <srvros/desk_path.h>
 #include <srvros/desk_command_job.h>
+#include <srvros/desk_chooser.h>
 #include <srvros/desk_clipboard.h>
 #include <srvros/desktop_apps.h>
 #include <srvros/desk_log.h>
@@ -14,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
-enum { FIND_QUERY=1,FIND_ROOT,FIND_RUN,FIND_STOP,FIND_TABLE,FIND_OPEN,FIND_REVEAL,FIND_COPY,FIND_TABS,FIND_ALL=20,FIND_FILES,FIND_FOLDERS,FIND_CLOSE,FIND_NAME,FIND_CONTENTS,FIND_MODE,FIND_EDIT=100 };
+enum { FIND_QUERY=1,FIND_ROOT,FIND_RUN,FIND_STOP,FIND_TABLE,FIND_OPEN,FIND_REVEAL,FIND_COPY,FIND_TABS,FIND_ALL=20,FIND_FILES,FIND_FOLDERS,FIND_CLOSE,FIND_NAME,FIND_CONTENTS,FIND_MODE,FIND_FOLDER,FIND_UP,FIND_LOCATION,FIND_EDIT=100 };
 struct search_app {
     struct desk_app window;
     struct desk_ui ui;
@@ -22,7 +23,14 @@ struct search_app {
     struct desk_text_buffer query_text,root_text;
     char query_storage[2][DESK_SEARCH_QUERY],root_storage[2][DESK_SEARCH_PATH];
     struct desk_tabs tabs,mode_tabs;
-    struct desk_button search,stop,open,reveal,copy;
+    struct desk_button search,stop,open,reveal,copy,folder,up;
+    struct desk_chooser chooser;
+    struct desk_file_picker picker;
+    struct desk_file_job listing;
+    struct desk_file_entry children[DESK_FILE_ENTRIES];
+    struct desk_list_item items[DESK_FILE_ENTRIES];
+    char details[DESK_FILE_ENTRIES][32];
+    int worker_ready;
     struct desk_table table;
     struct desk_popup context;
     struct desk_command_job job;
@@ -51,22 +59,36 @@ static void status(const char *s) { snprintf(app.status,sizeof(app.status),"%s",
 static void parent_path(const char *path,char *parent) { (void)desk_path_parent(parent,DESK_SEARCH_PATH,path); }
 static struct desk_search_entry *selected(void) { int i=app.table.body.selected;return i>=0 && (unsigned)i<app.header.count?&app.entries[app.order[i]]:NULL; }
 static void layout(void) {
-    int w=app.window.width,h=app.window.height,busy=app.job.busy,have=selected()!=NULL,small=h<320,button_y=small?106:170,table_y=small?140:210;
+    int w=app.window.width,h=app.window.height,busy=app.job.busy,have=selected()!=NULL,small=h<320,wide=w>=496,stacked=small && !wide;
+    int top=small?4:10,step=small?34:38;
+    int button_y=wide || stacked?top+step:164,table_y=wide || stacked?top+3*step:200;
     int available=!busy && !app.job.retiring_pid,contents=desk_tabs_selected(&app.mode_tabs)==FIND_CONTENTS;
     if(app.table.column_count!=(w<480?2:4)) {
         int sort=app.table.sort_column,descending=app.table.descending;desk_table_columns(&app.table,w<480?compact_columns:columns,w<480?2:4);desk_table_sort_indicator(&app.table,sort<app.table.column_count?sort:0,descending);rows();
     }
-    desk_edit_configure(&app.query,(struct desk_rect){64,small?4:12,w-76,30},&desk_font_16,1);
-    desk_edit_configure(&app.root,(struct desk_rect){64,small?38:54,w-76,30},&desk_font_16,1);
-    desk_tabs_configure(&app.mode_tabs,(struct desk_rect){12,small?72:96,w-24,30},available);
-    desk_tabs_configure(&app.tabs,(contents || small)?(struct desk_rect){0}:(struct desk_rect){12,132,w-24,30},available && !contents && !small);
-    desk_button_configure(&app.search,(struct desk_rect){12,button_y,80,28},!busy && !app.job.retiring_pid);
-    desk_button_configure(&app.stop,(struct desk_rect){100,button_y,64,28},busy);
-    desk_button_configure(&app.open,(struct desk_rect){172,button_y,80,28},have);
-    desk_button_configure(&app.reveal,w>=420?(struct desk_rect){260,button_y,140,28}:(struct desk_rect){0},have && w>=420);
-    desk_button_configure(&app.copy,w>=532?(struct desk_rect){408,button_y,112,28}:(struct desk_rect){0},have && w>=532 && !app.clipboard.mode);
+    struct desk_rect hidden={0};
+    desk_button_configure(&app.folder,wide?(struct desk_rect){12,top,80,30}:hidden,wide && available && !app.chooser.pending);
+    desk_button_configure(&app.up,wide?(struct desk_rect){100,top,48,30}:hidden,wide && available);
+    /* At the minimum size the active job replaces Search with Stop. */
+    struct desk_rect job_button={w-92,top,80,30};
+    desk_edit_configure(&app.query,wide?(struct desk_rect){202,top,w-374,30}:(struct desk_rect){64,top,stacked?w-164:w-76,30},&desk_font_16,1);
+    desk_button_configure(&app.search,stacked?(busy?hidden:job_button):wide?(struct desk_rect){w-164,top,80,30}:(struct desk_rect){12,button_y,80,28},available);
+    desk_button_configure(&app.stop,stacked?(busy?job_button:hidden):wide?(struct desk_rect){w-76,top,64,30}:(struct desk_rect){100,button_y,64,28},busy);
+    desk_edit_configure(&app.root,(struct desk_rect){wide?44:64,top+step,wide?w-368:stacked?w-164:w-76,30},&desk_font_16,1);
+    desk_button_configure(&app.open,stacked?(struct desk_rect){w-92,button_y,80,30}:wide?(struct desk_rect){w-316,button_y,72,30}:(struct desk_rect){172,button_y,80,28},have);
+    desk_button_configure(&app.reveal,stacked?hidden:wide?(struct desk_rect){w-236,button_y,116,30}:w>=420?(struct desk_rect){260,button_y,140,28}:hidden,have && w>=420 && !stacked);
+    desk_button_configure(&app.copy,wide?(struct desk_rect){w-112,button_y,100,30}:hidden,have && wide && !app.clipboard.mode);
+    int mode_y=top+2*step;
+    desk_tabs_configure(&app.mode_tabs,(struct desk_rect){12,mode_y,wide?196:w-24,30},available);
+    struct desk_rect kinds=wide?(struct desk_rect){216,mode_y,w-228,30}:(struct desk_rect){12,mode_y+step,w-24,30};
+    desk_tabs_configure(&app.tabs,contents || (small && !wide)?hidden:kinds,available && !contents && (!small || wide));
     desk_table_configure(&app.table,(struct desk_rect){12,table_y,w-24,h-table_y-36},!busy);
-    desk_popup_cancel(&app.context);desk_ui_layout_changed(&app.ui);desk_ui_window_focus(&app.ui,app.window.focused);app.window.dirty=1;
+    desk_popup_cancel(&app.context);desk_ui_layout_changed(&app.ui);desk_ui_window_focus(&app.ui,app.window.focused && !app.chooser.active);
+    if(app.chooser.active) {
+        desk_picker_configure(&app.picker,(struct desk_rect){0,0,w,h});
+        desk_picker_focus(&app.picker,app.window.focused);
+    }
+    app.window.dirty=1;
 }
 static int compare(unsigned ia,unsigned ib) {
     const struct desk_search_entry *a=&app.entries[ia],*b=&app.entries[ib];int col=app.table.sort_column,order=0;
@@ -107,7 +129,9 @@ static void stop(void) {
     if(!app.job.busy) return;
     desk_command_job_cancel(&app.job);status("Search stopped. Run again when ready.");layout();desk_log("deskfind: canceled\n");
 }
+static void poll_folder(void);
 static void poll_job(void) {
+    poll_folder();
     uint64_t retiring=app.job.retiring_pid;int result=desk_command_job_poll(&app.job,app.now);
     if(result) {
         int count=-1;
@@ -146,7 +170,7 @@ static void copy_path(void) {
     if(desk_clipboard_copy(&app.clipboard,app.window.server,e->path,strlen(e->path),srv_ticks())) { status("The path could not be copied. Try again.");return; }
     app.clip_action=FIND_COPY;status("Copying path…");desk_log("deskfind: copy path=%s\n",e->path);
 }
-static struct desk_edit *editor(unsigned field) { return field==FIND_QUERY?&app.query:field==FIND_ROOT?&app.root:NULL; }
+static struct desk_edit *editor(unsigned field) { return field==FIND_QUERY?&app.query:field==FIND_ROOT?&app.root:field==FIND_LOCATION?&app.picker.location:NULL; }
 static void clipboard_action(unsigned field,unsigned flags) {
     unsigned a=flags&(DESK_EDIT_COPY|DESK_EDIT_CUT|DESK_EDIT_PASTE);struct desk_edit *edit=editor(field);
     if(!a || !edit || app.clipboard.mode) return;
@@ -160,7 +184,7 @@ static void clipboard_finish(int result) {
     unsigned a=app.clip_action;app.clip_action=0;
     if(result<0) { status("Clipboard transfer did not finish. Try again.");return; }
     if(a==FIND_COPY) { status("Path copied.");return; }
-    if(a<FIND_EDIT) return;
+    if(a<FIND_EDIT || (app.clip_field==FIND_LOCATION)!=app.chooser.active) return;
     a-=FIND_EDIT;if(a==DESK_EDIT_COPY) return;
     struct desk_edit *edit=editor(app.clip_field);if(!edit) return;struct desk_text_buffer *t=edit->text;
     if(!edit->focused || t->revision!=app.clip_revision || t->caret!=app.clip_caret || t->anchor!=app.clip_anchor) { status("The field changed during transfer. Repeat Cut or Paste.");return; }
@@ -168,13 +192,62 @@ static void clipboard_finish(int result) {
     if(desk_text_buffer_insert(t,a==DESK_EDIT_CUT?"":(char *)app.clipboard.buffer,a==DESK_EDIT_CUT?0:app.clipboard.length)<0) status("That text is too long or invalid. The field was kept.");
     else { desk_edit_reveal(edit);app.window.dirty=1; }
 }
+static void change_folder(const char *path) {
+    desk_text_buffer_set(&app.root_text,path,strlen(path));desk_edit_reveal(&app.root);
+    status("Folder changed. Search to refresh the results.");desk_ui_focus(&app.ui,FIND_QUERY);
+}
+static void open_folder(void) {
+    if(app.job.busy || app.job.retiring_pid || app.chooser.pending) return;
+    char root[DESK_SEARCH_PATH];
+    if(desk_path_normalize(root,sizeof(root),app.root_text.data)) strcpy(root,"/");
+    if(app.worker_ready && app.listing.broken) { desk_file_job_close(&app.listing);app.worker_ready=0; }
+    if(!app.worker_ready) app.worker_ready=!desk_file_job_init(&app.listing);
+    if(!app.worker_ready || desk_chooser_open(&app.chooser,DESK_PICKER_FOLDER,root,"")) {
+        status("The folder picker is unavailable. Enter a path in the In field.");return;
+    }
+    if(app.clip_action>=FIND_EDIT) app.clip_action=0;
+    layout();desk_chooser_browse(&app.chooser);desk_picker_focus(&app.picker,app.window.focused);
+}
+static void picker_action(struct desk_picker_result event) {
+    if(event.flags&DESK_WIDGET_REDRAW) app.window.dirty=1;
+    if(event.field==DESK_PICKER_LOCATION) clipboard_action(FIND_LOCATION,event.flags);
+    struct desk_chooser_selection selection;
+    int result=desk_chooser_action(&app.chooser,event,&selection);
+    if(result==DESK_CHOOSER_ACCEPTED || result==DESK_CHOOSER_CANCELED) {
+        if(app.clip_field==FIND_LOCATION) app.clip_action=0;
+        layout();
+        if(result==DESK_CHOOSER_ACCEPTED) change_folder(selection.path);
+        else desk_ui_focus(&app.ui,FIND_QUERY);
+    } else if(event.operation==DESK_PICKER_BROWSE) {
+        desk_picker_focus(&app.picker,app.window.focused);app.window.dirty=1;
+    }
+}
+static void poll_folder(void) {
+    if(!app.chooser.pending) return;
+    int result=desk_file_job_poll(&app.listing);
+    if(!result) return;
+    int outcome=desk_chooser_finish(&app.chooser,app.chooser.pending_id,result);
+    if(outcome==DESK_CHOOSER_READY) desk_log("deskfind: picker ready folders=%d\n",app.chooser.count);
+    if(!app.chooser.active) layout();
+    else { desk_picker_focus(&app.picker,app.window.focused);app.window.dirty=1; }
+}
 static void action(struct desk_action a) {
+    if(app.chooser.active) return;
+    if(a.id==FIND_MODE && (a.flags&DESK_WIDGET_CHANGED)) {
+        a.id=desk_tabs_selected(&app.mode_tabs);a.flags|=DESK_WIDGET_ACTIVATED;
+    }
     if(a.flags&DESK_WIDGET_REDRAW) app.window.dirty=1;
     if(a.id==FIND_QUERY || a.id==FIND_ROOT) { clipboard_action(a.id,a.flags);if(a.flags&DESK_EDIT_SUBMIT) run(); }
-    if(a.id==FIND_TABLE) { if(a.flags&DESK_TABLE_SORT) rows();if(a.flags&DESK_WIDGET_CHANGED) { int have=selected()!=NULL;desk_button_configure(&app.open,app.open.frame,have);desk_button_configure(&app.reveal,app.reveal.frame,have && app.window.width>=420);desk_button_configure(&app.copy,app.copy.frame,have && app.window.width>=532 && !app.clipboard.mode); } }
+    if(a.id==FIND_TABLE) { if(a.flags&DESK_TABLE_SORT) rows();if(a.flags&DESK_WIDGET_CHANGED) { int have=selected()!=NULL;desk_button_configure(&app.open,app.open.frame,have);desk_button_configure(&app.reveal,app.reveal.frame,have && app.reveal.frame.w>0);desk_button_configure(&app.copy,app.copy.frame,have && app.copy.frame.w>0 && !app.clipboard.mode); } }
     if(!(a.flags&DESK_WIDGET_ACTIVATED)) return;
     if(a.id>=FIND_EDIT+DESK_EDIT_SELECT_ALL && a.id<=FIND_EDIT+DESK_EDIT_REDO) { struct desk_edit *edit=editor(app.context_field);if(edit) { unsigned flags=desk_edit_command(edit,a.id-FIND_EDIT);clipboard_action(app.context_field,flags);if(flags&DESK_WIDGET_REDRAW) app.window.dirty=1; }return; }
     switch(a.id) {
+    case FIND_FOLDER:open_folder();break;
+    case FIND_UP:if(!app.job.busy && !app.job.retiring_pid) {
+        char parent[DESK_SEARCH_PATH];
+        if(!desk_path_parent(parent,sizeof(parent),app.root_text.data)) change_folder(parent);
+        else status("Use an absolute folder path.");
+    }break;
     case FIND_RUN:run();break;case FIND_STOP:stop();break;case FIND_TABLE:case FIND_OPEN:open_result(0);break;
     case FIND_REVEAL:open_result(1);break;case FIND_COPY:copy_path();break;case FIND_CLOSE:app.quit=1;break;
     case FIND_ALL:case FIND_FILES:case FIND_FOLDERS:if(!app.job.busy && !app.job.retiring_pid && desk_tabs_selected(&app.mode_tabs)==FIND_NAME) { desk_tabs_select(&app.tabs,a.id);layout(); }break;
@@ -202,11 +275,13 @@ static void context(int x,int y,int keyboard) {
 }
 static void popup_action(struct desk_menu_result r) { if(r.redraw) app.window.dirty=1;if(r.action) action((struct desk_action){r.action,DESK_WIDGET_ACTIVATED}); }
 static void key(const struct srv_key_event *k) {
+    if(app.chooser.active) { picker_action(desk_picker_key(&app.picker,k));return; }
     if(desk_popup_active(&app.context)) { popup_action(desk_popup_key(&app.context,k));return; }
     if((k->flags&SRV_KEY_DOWN_EVENT) && !(k->flags&SRV_KEY_REPEAT)) {
+        if(k->usage==SRV_KEY_UP && (k->modifiers&SRV_KEY_ALT)) { action((struct desk_action){FIND_UP,DESK_WIDGET_ACTIVATED});return; }
         if(k->usage==SRV_KEY_ESCAPE && app.job.busy) { stop();return; }
         if(k->modifiers&(SRV_KEY_CTRL|SRV_KEY_META)) {
-            unsigned id=k->usage==SRV_KEY_ENTER?FIND_RUN:k->usage==26?FIND_CLOSE:k->usage==21?FIND_REVEAL:k->usage==6 && app.table.body.focused?FIND_COPY:0;
+            unsigned id=k->usage==18?FIND_FOLDER:k->usage==SRV_KEY_ENTER?FIND_RUN:k->usage==26?FIND_CLOSE:k->usage==21?FIND_REVEAL:k->usage==6 && app.table.body.focused?FIND_COPY:0;
             unsigned field=k->usage==9?FIND_QUERY:k->usage==15?FIND_ROOT:0;
             if(field) { desk_ui_focus(&app.ui,field);struct desk_edit *edit=editor(field);desk_text_buffer_select(edit->text,0,edit->text->length);desk_edit_reveal(edit);app.window.dirty=1;return; }
             if(k->usage>=30 && k->usage<=32) { if(k->modifiers&SRV_KEY_SHIFT) id=k->usage<=31?FIND_NAME+k->usage-30:0;else id=FIND_ALL+k->usage-30; }
@@ -219,6 +294,7 @@ static void menus(void) {
     unsigned disabled=selected()?0:DESK_MENU_DISABLED,busy=(app.job.busy || app.job.retiring_pid)?DESK_MENU_DISABLED:0,kind_disabled=busy|(desk_tabs_selected(&app.mode_tabs)==FIND_CONTENTS?DESK_MENU_DISABLED:0);
     struct desk_menu_item items[]={
         {0,DESK_MENU_HEADING,"Search",""},{FIND_RUN,busy|(app.job.retiring_pid?DESK_MENU_DISABLED:0),"Search","Ctrl-Enter"},
+        {FIND_FOLDER,busy|(app.chooser.pending?DESK_MENU_DISABLED:0),"Choose folder…","Ctrl-O"},{FIND_UP,busy,"Parent folder","Alt-Up"},
         {FIND_STOP,app.job.busy?0:DESK_MENU_DISABLED,"Stop","Esc"},{FIND_OPEN,disabled,"Open result","Enter"},
         {FIND_REVEAL,disabled,"Show in Files","Ctrl-R"},{FIND_COPY,disabled|(app.clipboard.mode?DESK_MENU_DISABLED:0),"Copy path","Ctrl-C"},
         {FIND_CLOSE,0,"Close window","Ctrl-W"},{0,DESK_MENU_HEADING,"Search in",""},
@@ -229,15 +305,24 @@ static void menus(void) {
         {FIND_FILES,kind_disabled|(desk_tabs_selected(&app.tabs)==FIND_FILES?DESK_MENU_CHECKED:0),"Files","Ctrl-2"},
         {FIND_FOLDERS,kind_disabled|(desk_tabs_selected(&app.tabs)==FIND_FOLDERS?DESK_MENU_CHECKED:0),"Folders","Ctrl-3"}
     };
+    if(app.chooser.active) for(unsigned i=0;i<sizeof(items)/sizeof(items[0]);i++) if(items[i].id) items[i].flags|=DESK_MENU_DISABLED;
     desk_app_menus(&app.window,items,sizeof(items)/sizeof(*items));desk_app_menu_tick(&app.window);
 }
 static void draw(struct desk_canvas *canvas) {
     struct desk_theme resolved=desk_app_theme(&app.window);const struct desk_theme *theme=&resolved;desk_fill(canvas,(struct desk_rect){0,0,canvas->width,canvas->height},theme->surface);desk_ui_draw(canvas,&app.ui,theme);
-    desk_label_draw(canvas,(struct desk_rect){12,app.window.height<320?8:16,48,24},&desk_font_16,"Find",theme->muted);desk_label_draw(canvas,(struct desk_rect){12,app.window.height<320?42:58,48,24},&desk_font_16,"In",theme->muted);
-    if(app.window.height>=320 && desk_tabs_selected(&app.mode_tabs)==FIND_CONTENTS) desk_label_draw(canvas,(struct desk_rect){12,132,canvas->width-24,24},&desk_font_16,"Files only · Up to 64 KiB per file",theme->muted);
-    desk_label_ellipsis(canvas,(struct desk_rect){12,canvas->height-26,canvas->width-24,22},&desk_font_16,app.status,theme->muted);desk_popup_draw(canvas,&app.context,theme);
+    int wide=canvas->width>=496;
+    desk_label_draw(canvas,(struct desk_rect){wide?156:12,app.query.frame.y,44,30},&desk_font_16,"Find",theme->muted);
+    desk_label_draw(canvas,(struct desk_rect){12,app.root.frame.y,32,30},&desk_font_16,"In",theme->muted);
+    if((wide || canvas->height>=320) && desk_tabs_selected(&app.mode_tabs)==FIND_CONTENTS) {
+        int x=wide?216:12,y=app.mode_tabs.frame.y+(wide?0:38);
+        desk_label_ellipsis(canvas,(struct desk_rect){x,y,canvas->width-x-12,30},&desk_font_16,"Files only · Up to 64 KiB per file",theme->muted);
+    }
+    const char *message=canvas->width<400 && !strcmp(app.status,name_intro)?"Find names in subfolders.":app.status;
+    desk_label_ellipsis(canvas,(struct desk_rect){12,canvas->height-26,canvas->width-24,22},&desk_font_16,message,theme->muted);desk_popup_draw(canvas,&app.context,theme);
+    if(app.chooser.active) desk_picker_draw(canvas,&app.picker,theme);
 }
 static void initialize(const char *root) {
+    desk_picker_init(&app.picker);desk_chooser_init(&app.chooser,&app.picker,&app.listing,app.children,app.items,app.details);
     desk_ui_init(&app.ui);desk_popup_init(&app.context);desk_tabs_init(&app.mode_tabs);const struct desk_tab modes[]={{FIND_NAME,"Name",0},{FIND_CONTENTS,"Contents",0}};desk_tabs_items(&app.mode_tabs,modes,2);desk_tabs_init(&app.tabs);const struct desk_tab tabs[]={{FIND_ALL,"All items",0},{FIND_FILES,"Files",0},{FIND_FOLDERS,"Folders",0}};desk_tabs_items(&app.tabs,tabs,3);
     desk_text_buffer_init(&app.query_text,app.query_storage[0],app.query_storage[1],sizeof(app.query_storage[0]));desk_edit_init(&app.query,&app.query_text,0);
     desk_text_buffer_init(&app.root_text,app.root_storage[0],app.root_storage[1],sizeof(app.root_storage[0]));desk_edit_init(&app.root,&app.root_text,0);
@@ -248,12 +333,19 @@ static void initialize(const char *root) {
     desk_ui_add(&app.ui,FIND_QUERY,DESK_CONTROL_EDIT,&app.query,NULL);desk_ui_add(&app.ui,FIND_ROOT,DESK_CONTROL_EDIT,&app.root,NULL);desk_ui_add(&app.ui,FIND_MODE,DESK_CONTROL_TABS,&app.mode_tabs,NULL);desk_ui_add(&app.ui,FIND_TABS,DESK_CONTROL_TABS,&app.tabs,NULL);
     desk_ui_add(&app.ui,FIND_RUN,DESK_CONTROL_BUTTON,&app.search,"Search");desk_ui_add(&app.ui,FIND_STOP,DESK_CONTROL_BUTTON,&app.stop,"Stop");
     desk_ui_add(&app.ui,FIND_OPEN,DESK_CONTROL_BUTTON,&app.open,"Open");desk_ui_add(&app.ui,FIND_REVEAL,DESK_CONTROL_BUTTON,&app.reveal,"Show in Files");desk_ui_add(&app.ui,FIND_COPY,DESK_CONTROL_BUTTON,&app.copy,"Copy path");
+    desk_ui_add(&app.ui,FIND_FOLDER,DESK_CONTROL_BUTTON,&app.folder,"Folder");desk_ui_add(&app.ui,FIND_UP,DESK_CONTROL_BUTTON,&app.up,"Up");
+    desk_button_centered(&app.folder,1);desk_button_centered(&app.up,1);
     desk_ui_add(&app.ui,FIND_TABLE,DESK_CONTROL_TABLE,&app.table,NULL);
     desk_button_centered(&app.search,1);desk_button_centered(&app.stop,1);desk_button_centered(&app.open,1);desk_button_centered(&app.reveal,1);desk_button_centered(&app.copy,1);
     status(name_intro);
 }
 static void close_job(void) {
+    desk_chooser_cancel(&app.chooser);
     desk_command_job_close(&app.job);
+    if(app.worker_ready) {
+        while(app.listing.busy) { poll_folder();if(app.listing.busy) srv_sleep_ticks(1); }
+        while(!desk_file_job_retire(&app.listing)) srv_sleep_ticks(1);
+    }
     while(app.job.retiring_pid) { desk_command_job_poll(&app.job,app.now);if(app.job.retiring_pid) srv_sleep_ticks(1); }
 }
 int main(int argc,char **argv) {
@@ -264,14 +356,15 @@ int main(int argc,char **argv) {
         for(unsigned batch=0;batch<32;batch++) {
             struct desk_packet p;int result=desk_app_poll(&app.window,&p);if(result<=0) break;if(result==2) continue;
             if(p.type==DESK_CONFIGURE) layout();
-            else if(p.type==DESK_FOCUS) { desk_ui_window_focus(&app.ui,p.value!=0);desk_popup_cancel(&app.context);app.window.dirty=1; }
+            else if(p.type==DESK_FOCUS) { if(app.chooser.active) desk_picker_focus(&app.picker,p.value!=0);else desk_ui_window_focus(&app.ui,p.value!=0);desk_popup_cancel(&app.context);app.window.dirty=1; }
             else if(p.type==DESK_MENU_ACTION) action((struct desk_action){p.value,DESK_WIDGET_ACTIVATED});
             else if(p.type==DESK_KEY) { struct srv_key_event k;memcpy(&k,p.text,sizeof(k));key(&k); }
-            else if(p.type==DESK_CONTEXT) context(p.x,p.y,p.value!=0);
+            else if(p.type==DESK_CONTEXT && !app.chooser.active) context(p.x,p.y,p.value!=0);
             else if(p.type==DESK_POINTER) {
                 struct desk_widget_event e={.type=p.value&DESK_POINTER_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,.x=p.x,.y=p.y,.down=(p.value&DESK_POINTER_LEFT)!=0,.pressed=(p.value&DESK_POINTER_PRESS)!=0};
-                if(desk_popup_active(&app.context)) popup_action(desk_popup_pointer(&app.context,e));else action(desk_ui_pointer(&app.ui,e,app.now));
-            } else if(p.type==DESK_SCROLL) { if(desk_popup_active(&app.context)) popup_action(desk_popup_scroll(&app.context,p.y));else action(desk_ui_scroll(&app.ui,p.width,p.height,p.x,p.y)); }
+                if(app.chooser.active) picker_action(desk_picker_pointer(&app.picker,e,app.now));
+                else if(desk_popup_active(&app.context)) popup_action(desk_popup_pointer(&app.context,e));else action(desk_ui_pointer(&app.ui,e,app.now));
+            } else if(p.type==DESK_SCROLL) { if(app.chooser.active) picker_action(desk_picker_scroll(&app.picker,p.width,p.height,p.y));else if(desk_popup_active(&app.context)) popup_action(desk_popup_scroll(&app.context,p.y));else action(desk_ui_scroll(&app.ui,p.width,p.height,p.x,p.y)); }
             else if(p.type==DESK_CLIPBOARD_ACK || p.type==DESK_CLIPBOARD_DATA) { int done=desk_clipboard_receive(&app.clipboard,&p);if(done) clipboard_finish(done); }
             else if(p.type==DESK_CLOSE_REQUEST) app.quit=1;
         }

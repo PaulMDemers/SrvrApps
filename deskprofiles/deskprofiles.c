@@ -15,7 +15,7 @@
 
 #define LIMIT 64
 #define PATH_CAP DESK_PICKER_PATH
-enum { TABS=1, ALIAS, ADD, REMOVE, SOURCE, REVIEW, BACK, CONFIRM, LIST, REPORT, IMPORT, EXPORT, CLOSE, CREATE, CREATE_NAME, CREATE_ALIAS, RECOVER, ROLLBACK };
+enum { TABS=1, ALIAS, ADD, REMOVE, SOURCE, REVIEW, BACK, CONFIRM, LIST, REPORT, IMPORT, EXPORT, CLOSE, CREATE, CREATE_NAME, CREATE_ALIAS, RECOVER, ROLLBACK, APPEARANCE };
 enum { EDITING, SELECTING, PREVIEWING, REVIEWING, TRANSFERRING, COMPLETE, FAILED };
 enum { PICK_DOCUMENT=1, PICK_BUNDLE, PICK_OUTPUT };
 struct stream { int fd,eof,truncated; size_t used,cap; char *data; };
@@ -28,7 +28,8 @@ struct request {
 struct app {
     struct desk_app window; struct desk_ui ui; struct desk_tabs tabs;
     struct desk_edit alias,create_alias,create_name; struct desk_text_buffer alias_text,create_alias_text,create_name_text; char alias_storage[2][96],create_alias_storage[2][96],create_name_storage[2][96];
-    struct desk_button add,remove,source,review,back,confirm; struct desk_list list;
+    char appearance_label[24];
+    struct desk_button add,remove,source,review,back,confirm,appearance; struct desk_list list;
     struct desk_list_item doc_items[LIMIT]; char docs[LIMIT][PATH_CAP],import_docs[LIMIT][PATH_CAP]; unsigned count,import_count;
     struct desk_document report; char report_text[7][4096];
     struct desk_file_picker picker; struct desk_chooser chooser; struct desk_file_job file_job;
@@ -61,21 +62,60 @@ static void rows(void) {
     desk_list_set_items(&a.list,a.doc_items,count);
     if(selected>=0 && (unsigned)selected<count)a.list.selected=selected;
 }
+struct profile_layout {
+    int grouped,list_y;
+    struct desk_rect appearance,source,alias,name,local,add,remove;
+};
+
+static struct profile_layout profile_layout(int w,int h,int recovery) {
+    struct profile_layout m={0};
+    m.grouped=h>=400;
+    if(!m.grouped) {
+        /* Leave space for the document list and review action on short displays. */
+        m.appearance=(struct desk_rect){12,h-68,104,28};
+        m.name=(struct desk_rect){132,50,w-144,28};
+        m.alias=m.local=(struct desk_rect){122,92,w-134,28};
+        m.source=(struct desk_rect){12,recovery?116:50,132,28};
+        m.add=(struct desk_rect){12,92,80,28};
+        m.remove=(struct desk_rect){100,92,80,28};
+        m.list_y=128;
+        return m;
+    }
+    m.appearance=(struct desk_rect){w-146,50,134,30};
+    m.source=(struct desk_rect){12,recovery?228:170,136,32};
+    m.alias=(struct desk_rect){122,252,w-134,32};
+    m.name=(struct desk_rect){132,170,w-144,32};
+    m.local=(struct desk_rect){122,212,w-134,32};
+    if(w>=680) {
+        m.name.w=w/2-144;
+        m.local=(struct desk_rect){w/2+108,170,w/2-120,32};
+    }
+    m.add=(struct desk_rect){12,252,92,32};
+    m.remove=(struct desk_rect){112,252,92,32};
+    m.list_y=288;
+    return m;
+}
+
 static void layout(void) {
     int w=a.window.width,h=a.window.height,edit=a.state==EDITING&&!a.picker_starting&&!a.close_pending;
     int select=a.state==SELECTING,view=a.state!=EDITING&&!select,busy=a.state==PREVIEWING||a.state==TRANSFERRING;
     int imp=importing(),create=creating(),exporting=!imp&&!create&&!recovering();
+    struct profile_layout m=profile_layout(w,h,recovering());
+    struct desk_rect hidden={0};
     desk_tabs_configure(&a.tabs,(struct desk_rect){12,10,w-24,30},edit&&!a.picker_open);
-    desk_edit_configure(&a.create_name,edit&&create?(struct desk_rect){112,50,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&create);
-    desk_edit_configure(&a.create_alias,edit&&create?(struct desk_rect){112,92,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&create);
-    desk_edit_configure(&a.alias,edit&&imp&&!a.account?(struct desk_rect){112,92,w-124,28}:(struct desk_rect){0},&desk_font_16,edit&&imp&&!a.account);
+    strcpy(a.appearance_label,m.grouped?"Edit in Settings":"Settings");
+    desk_button_configure(&a.appearance,edit?m.appearance:hidden,edit&&!a.picker_open);
+    desk_edit_configure(&a.create_name,edit&&create?m.name:hidden,&desk_font_16,edit&&create);
+    desk_edit_configure(&a.create_alias,edit&&create?m.local:hidden,&desk_font_16,edit&&create);
+    desk_edit_configure(&a.alias,edit&&imp&&!a.account?m.alias:hidden,&desk_font_16,edit&&imp&&!a.account);
     int show_source=edit&&(imp||exporting||recovering());
-    desk_button_configure(&a.source,show_source?(struct desk_rect){12,recovering()?116:50,116,28}:(struct desk_rect){0},show_source);
-    desk_button_configure(&a.add,select?(struct desk_rect){12,56,126,28}:edit&&exporting?(struct desk_rect){12,92,80,28}:(struct desk_rect){0},
+    desk_button_configure(&a.source,show_source?m.source:hidden,show_source);
+    desk_button_configure(&a.add,select?(struct desk_rect){12,56,126,28}:edit&&exporting?m.add:hidden,
         select?a.import_count>0:edit&&exporting&&a.count<LIMIT);
-    desk_button_configure(&a.remove,select?(struct desk_rect){146,56,120,28}:edit&&exporting?(struct desk_rect){100,92,80,28}:(struct desk_rect){0},
+    desk_button_configure(&a.remove,select?(struct desk_rect){146,56,120,28}:edit&&exporting?m.remove:hidden,
         select||(edit&&exporting&&a.count>0));
-    desk_list_configure(&a.list,select?(struct desk_rect){12,94,w-24,h-174}:edit&&exporting?(struct desk_rect){12,128,w-24,h-208}:(struct desk_rect){0},select||(edit&&exporting));
+    desk_list_configure(&a.list,select?(struct desk_rect){12,94,w-24,h-174}:
+        edit&&exporting?(struct desk_rect){12,m.list_y,w-24,h-m.list_y-80}:hidden,select||(edit&&exporting));
     desk_document_configure(&a.report,view?(struct desk_rect){12,50,w-24,h-((a.state==REVIEWING&&exporting)?166:130)}:(struct desk_rect){0},&desk_font_16,view);
     int review_width=a.account&&!exporting?134:100;
     desk_button_configure(&a.review,edit||select?(struct desk_rect){w-12-review_width,h-68,review_width,28}:(struct desk_rect){0},edit||select);
@@ -406,6 +446,9 @@ static void action(struct desk_action x) {
     }
     if(!(x.flags&DESK_WIDGET_ACTIVATED))return;
     switch(x.id) {
+    case APPEARANCE:
+        if(desk_app_launch(&a.window,DESK_APP_SETTINGS,"")) status("Could not open Settings.");
+        break;
     case SOURCE:
         if(recovering()) {
             a.rollback=1;begin_review();
@@ -432,24 +475,77 @@ static void action(struct desk_action x) {
     case CLOSE:request_close();break;
     }
 }
+static void draw_appearance(struct desk_canvas *c,const struct desk_theme *theme) {
+    static const char *const styles[]={"Silver","Aero","Aqua"};
+    static const char *const accents[]={"Blue","Graphite","Teal"};
+    static const char *const glass[]={"Solid","Subtle","Clear"};
+    const struct desk_preferences *p=&a.window.preferences;
+    const char *values[]={styles[a.window.preferences_valid?p->theme_style:0],
+        accents[a.window.preferences_valid?p->theme_accent:0],glass[a.window.preferences_valid?p->glass_level:1]};
+    const char *labels[]={"Style","Accent","Glass"};
+    desk_label_ellipsis(c,(struct desk_rect){12,54,c->width-164,26},c->width<310?theme->body:theme->heading,"Appearance",theme->text);
+    struct desk_rect panel={12,88,c->width-24,38};
+    desk_theme_field_draw(c,panel,theme,0);
+    for(int i=0;i<3;i++) {
+        int x=panel.x+i*panel.w/3,width=panel.w/3;
+        if(i)desk_fill(c,(struct desk_rect){x,panel.y+8,1,22},theme->border);
+        char text[48];
+        if(c->width>=500)snprintf(text,sizeof(text),"%s: %s",labels[i],values[i]);
+        else snprintf(text,sizeof(text),"%s",values[i]);
+        if(i==1 && c->width>=500) {
+            desk_fill(c,(struct desk_rect){x+10,panel.y+12,14,14},theme->accent);
+            x+=22;width-=22;
+        }
+        desk_label_ellipsis(c,(struct desk_rect){x+10,panel.y+9,width-16,panel.h-9},theme->body,text,theme->text);
+    }
+}
+
+static void draw_editing(struct desk_canvas *c,const struct desk_theme *theme) {
+    int w=c->width,h=c->height;
+    struct profile_layout m=profile_layout(w,h,recovering());
+    if(m.grouped) {
+        draw_appearance(c,theme);
+        const char *title=creating()?"Named profile":recovering()?"Profile recovery":"Profile file";
+        desk_label_draw(c,(struct desk_rect){12,136,w-24,28},theme->heading,title,theme->text);
+        if(!creating() && !recovering())
+            desk_label_draw(c,(struct desk_rect){12,218,w-24,28},theme->heading,
+                importing()?(a.account?"Account":"Named profile"):"Documents",theme->text);
+    }
+    int y=0;
+    const char *hints[3]={0};
+    char destination[160];
+    if(creating()) {
+        desk_label_draw(c,(struct desk_rect){12,m.name.y+5,116,m.name.h-5},theme->body,"Display name",theme->text);
+        desk_label_draw(c,(struct desk_rect){m.local.x-110,m.local.y+5,106,m.local.h-5},theme->body,"Local name",theme->text);
+        y=m.local.y+m.local.h+12;
+        snprintf(destination,sizeof(destination),"Destination: /fat/home/%s",a.create_alias_text.data);
+        hints[0]=destination;
+        hints[1]="A new empty home uses default preferences.";
+        hints[2]="Available in the next startup chooser.";
+    } else if(recovering()) {
+        y=m.grouped?170:50;
+        hints[0]="Check recovery for an interrupted transfer.";
+        hints[1]="Roll back your most recent completed restore.";
+    } else {
+        int x=m.source.x+m.source.w+10;
+        const char *file=importing()?(a.bundle[0]?a.bundle:"No bundle selected"):(a.output[0]?a.output:"No destination selected");
+        desk_label_ellipsis(c,(struct desk_rect){x,m.source.y+5,w-x-12,m.source.h-5},theme->body,file,theme->muted);
+        if(importing() && a.account) {
+            y=m.alias.y;
+            hints[0]="Import into your account’s portable-profile folder.";
+        } else if(importing()) {
+            desk_label_draw(c,(struct desk_rect){12,m.alias.y+5,106,m.alias.h-5},theme->body,"Local name",theme->text);
+            y=m.alias.y+m.alias.h+12;
+            hints[0]="The imported profile will appear in the next startup chooser.";
+        }
+    }
+    for(int i=0;i<3 && hints[i] && y+24<=h-72;i++,y+=26)
+        desk_label_ellipsis(c,(struct desk_rect){12,y,w-24,24},theme->body,hints[i],theme->muted);
+}
+
 static void draw(struct desk_canvas *c) {
     struct desk_theme theme=desk_app_theme(&a.window);desk_fill(c,(struct desk_rect){0,0,c->width,c->height},theme.surface);desk_ui_draw(c,&a.ui,&theme);
-    if(a.state==EDITING && creating()) {
-        desk_label_draw(c,(struct desk_rect){12,54,100,22},&desk_font_16,"Display name",theme.muted);
-        desk_label_draw(c,(struct desk_rect){12,96,96,22},&desk_font_16,"Local name",theme.muted);
-        desk_label_ellipsis(c,(struct desk_rect){12,136,c->width-24,24},&desk_font_16,"A new empty home uses default preferences.",theme.muted);
-        desk_label_ellipsis(c,(struct desk_rect){12,162,c->width-24,24},&desk_font_16,"Available in the next startup chooser.",theme.muted);
-        char destination[160];snprintf(destination,sizeof(destination),"Destination: /fat/home/%s",a.create_alias_text.data);
-        desk_label_ellipsis(c,(struct desk_rect){12,188,c->width-24,24},&desk_font_16,destination,theme.muted);
-    } else if(a.state==EDITING && recovering()) {
-        desk_label_ellipsis(c,(struct desk_rect){12,54,c->width-24,24},&desk_font_16,"Check recovery for an interrupted transfer.",theme.muted);
-        desk_label_ellipsis(c,(struct desk_rect){12,82,c->width-24,24},&desk_font_16,"Roll back your most recent completed restore.",theme.muted);
-    } else if(a.state==EDITING) {
-        desk_label_ellipsis(c,(struct desk_rect){140,53,c->width-152,24},&desk_font_16,importing()?(a.bundle[0]?a.bundle:"No bundle selected"):(a.output[0]?a.output:"No destination selected"),theme.muted);
-        if(importing() && a.account)
-            desk_label_ellipsis(c,(struct desk_rect){12,96,c->width-24,24},&desk_font_16,"Import into your account’s portable-profile folder.",theme.muted);
-        else if(importing()) { desk_label_draw(c,(struct desk_rect){12,96,96,22},&desk_font_16,"Local name",theme.muted);desk_label_ellipsis(c,(struct desk_rect){12,136,c->width-24,24},&desk_font_16,"The imported profile will appear in the next startup chooser.",theme.muted); }
-    }
+    if(a.state==EDITING)draw_editing(c,&theme);
     if(a.state==REVIEWING&&!importing()&&!creating()&&!recovering()) {
         desk_label_draw(c,(struct desk_rect){12,c->height-112,c->width-24,20},&desk_font_16,"Selected files may contain",theme.text);
         desk_label_draw(c,(struct desk_rect){12,c->height-92,c->width-24,20},&desk_font_16,"sensitive content.",theme.text);
@@ -476,6 +572,8 @@ int main(int argc,char **argv) {
     desk_ui_add(&a.ui,ADD,DESK_CONTROL_BUTTON,&a.add,"Add");desk_ui_add(&a.ui,REMOVE,DESK_CONTROL_BUTTON,&a.remove,"Remove");desk_ui_add(&a.ui,SOURCE,DESK_CONTROL_BUTTON,&a.source,"Choose bundle");
     desk_ui_add(&a.ui,REVIEW,DESK_CONTROL_BUTTON,&a.review,"Review");desk_ui_add(&a.ui,BACK,DESK_CONTROL_BUTTON,&a.back,"Back");desk_ui_add(&a.ui,CONFIRM,DESK_CONTROL_BUTTON,&a.confirm,"Import");
     desk_ui_add(&a.ui,LIST,DESK_CONTROL_LIST,&a.list,NULL);desk_ui_add(&a.ui,REPORT,DESK_CONTROL_DOCUMENT,&a.report,NULL);rows();status(a.account?"Choose a portable profile bundle.":"Choose a bundle and local name.");
+    desk_button_centered(&a.appearance,1);
+    desk_ui_add(&a.ui,APPEARANCE,DESK_CONTROL_BUTTON,&a.appearance,a.appearance_label);
     if(desk_app_open(&a.window,"Profiles",760,560))return 1;
     desk_log("profile-ui: started pid=%llu\n",(unsigned long long)srv_getpid());trace("editing","ready");if(a.diagnostic[0])desk_log("profile-ui: diagnostic checkpoint=%s\n",a.diagnostic);
     while(!a.quit&&!a.window.failed&&!a.window.closed) {

@@ -30,6 +30,29 @@ Fill replaces the connected region of matching pixels, stopping at different
 colors and diagonal gaps. Each fill and completed eraser stroke is one undo
 step. Use More to reach tools that do not fit across the window.
 
+## Native SrvrOS
+
+The standard and self-hosted systems build the same native application
+sources. Launch an app from the desktop or its bundle to use these layouts.
+The desktop provides the menu bar, window controls and application launcher.
+Native apps keep their existing file dialogs, services and keyboard shortcuts.
+
+- Files starts in Icons. Use Ctrl+1, Ctrl+2 and Ctrl+3 for Icons, List and
+  Details. Find filters the current page. More opens the file actions.
+- Text shows the filename and save state above the inline Find row.
+  Click the filename or press Ctrl+L to edit the path. Ctrl+F and Ctrl+H
+  open the advanced find and replace controls.
+- Sketch keeps its 640 × 360 bitmap and saves BMP copies. Pick samples a
+  color, Eraser paints white and Fill changes a connected area. The native
+  editor does not support layered projects or PNG export.
+- Preview floats its controls over the image. Tab or pointer movement
+  reveals them. Clock keeps alarms, the timer and stopwatch running
+  across tab changes. Terminal uses the client area above the status line.
+- Calculator, Find, Help, Network and System use the available width for
+  their controls and reserve the rest for content. Settings previews the
+  appearance choices. Profiles shows the current appearance and opens
+  Settings for edits, alongside native account and profile transfer tools.
+
 ## Window review
 
 Reviewed the default 840 × 596 and minimum 504 × 416 logical window

@@ -65,13 +65,19 @@ static void report_view(void) {
     app.shown_length=app.job.length;app.window.dirty=1;
 }
 static void layout(void) {
-    int w=app.window.width,h=app.window.height,compact=w<400;
-    desk_tabs_configure(&app.tabs,(struct desk_rect){12,12,w-24,30},!app.job.busy);
-    desk_edit_configure(&app.target,(struct desk_rect){72,54,w-84,30},&desk_font_16,1);
-    desk_button_configure(&app.run,(struct desk_rect){12,96,compact?72:96,28},!app.job.busy && !app.job.retiring_pid);
-    desk_button_configure(&app.stop,(struct desk_rect){compact?92:116,96,compact?64:80,28},app.job.busy);
-    desk_button_configure(&app.copy,(struct desk_rect){compact?164:204,96,compact?104:128,28},app.run_mode && !app.clipboard.mode);
-    desk_document_configure(&app.document,(struct desk_rect){12,140,w-24,h-176},app.body_size==20?&desk_font_20:&desk_font_16,1);
+    int w=app.window.width,h=app.window.height,compact=w<448;
+    const struct desk_font *body=app.body_size==20?&desk_font_20:&desk_font_16;
+    int gap=compact?6:8,row=compact?30:34;
+    int field_y=12+row+gap,buttons_y=compact?field_y+row+gap:field_y;
+    int button_w=compact?(w-24-2*gap)/3:72;
+    int x=compact?12:w-12-3*button_w-2*gap;
+    int results_y=buttons_y+row+gap;
+    desk_tabs_configure(&app.tabs,(struct desk_rect){12,12,w-24,row},!app.job.busy);
+    desk_edit_configure(&app.target,(struct desk_rect){12,field_y,compact?w-24:x-12-gap,row},body,1);
+    desk_button_configure(&app.run,(struct desk_rect){x,buttons_y,button_w,row},!app.job.busy && !app.job.retiring_pid);
+    desk_button_configure(&app.stop,(struct desk_rect){x+button_w+gap,buttons_y,button_w,row},app.job.busy);
+    desk_button_configure(&app.copy,(struct desk_rect){x+2*(button_w+gap),buttons_y,button_w,row},app.run_mode && !app.clipboard.mode);
+    desk_document_configure(&app.document,(struct desk_rect){12,results_y,w-24,h-results_y-36},body,1);
     desk_popup_cancel(&app.context);desk_ui_layout_changed(&app.ui);desk_ui_window_focus(&app.ui,app.window.focused);app.window.dirty=1;
 }
 static void run(void) {
@@ -193,7 +199,7 @@ static void menus(void) {
 }
 static void draw(struct desk_canvas *canvas) {
     struct desk_theme resolved=desk_app_theme(&app.window);const struct desk_theme *theme=&resolved;desk_fill(canvas,(struct desk_rect){0,0,canvas->width,canvas->height},theme->surface);
-    desk_ui_draw(canvas,&app.ui,theme);desk_label_draw(canvas,(struct desk_rect){12,58,56,24},&desk_font_16,"Target",theme->muted);
+    desk_ui_draw(canvas,&app.ui,theme);
     desk_label_ellipsis(canvas,(struct desk_rect){12,canvas->height-26,canvas->width-24,22},&desk_font_16,app.status,theme->muted);
     desk_popup_draw(canvas,&app.context,theme);
 }
@@ -203,9 +209,9 @@ static void initialize(void) {
     desk_text_buffer_init(&app.target_text,app.target_storage[0],app.target_storage[1],sizeof(app.target_storage[0]));desk_edit_init(&app.target,&app.target_text,0);
     struct srv_net_status_info network={0};if(!srv_net_status_info(&network) && network.initialized && network.router_ip) { char target[32];snprintf(target,sizeof(target),"%u.%u.%u.%u",network.router_ip>>24,(network.router_ip>>16)&255,(network.router_ip>>8)&255,network.router_ip&255);desk_text_buffer_set(&app.target_text,target,strlen(target)); }
     desk_document_init(&app.document);desk_clipboard_init(&app.clipboard,app.clipboard_data);desk_command_job_init(&app.job,app.output,sizeof(app.output));
-    desk_ui_add(&app.ui,NET_TABS,DESK_CONTROL_TABS,&app.tabs,NULL);desk_ui_add(&app.ui,NET_TARGET,DESK_CONTROL_EDIT,&app.target,NULL);
+    desk_ui_add(&app.ui,NET_TABS,DESK_CONTROL_TABS,&app.tabs,NULL);desk_ui_add(&app.ui,NET_TARGET,DESK_CONTROL_EDIT,&app.target,"Target");
     desk_ui_add(&app.ui,NET_RUN,DESK_CONTROL_BUTTON,&app.run,"Run");desk_ui_add(&app.ui,NET_STOP,DESK_CONTROL_BUTTON,&app.stop,"Stop");
-    desk_ui_add(&app.ui,NET_COPY,DESK_CONTROL_BUTTON,&app.copy,"Copy report");desk_ui_add(&app.ui,NET_OUTPUT,DESK_CONTROL_DOCUMENT,&app.document,NULL);
+    desk_ui_add(&app.ui,NET_COPY,DESK_CONTROL_BUTTON,&app.copy,"Copy");desk_ui_add(&app.ui,NET_OUTPUT,DESK_CONTROL_DOCUMENT,&app.document,NULL);
     desk_button_centered(&app.run,1);desk_button_centered(&app.stop,1);desk_button_centered(&app.copy,1);report_view();status("Choose a target, then Run. Ctrl-L selects the target.");
 }
 int main(void) {

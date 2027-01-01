@@ -3,6 +3,7 @@
 #include <srvros/desk_log.h>
 #include <stdio.h>
 #include <string.h>
+enum { SYSTEM_SETTINGS=SYSTEM_WIFI_SAVE+1 };
 static const struct desk_table_column columns[]={
     {"Process",0,0,1},{"PID",64,1,1},{"Parent",88,1,1},{"Mode",112,0,1},{"Mapped",108,1,1}
 };
@@ -386,8 +387,9 @@ void tool_wifi_init(struct tool *t) {
 void tool_wifi_layout(struct tool *t) {
     int w=t->window.width,h=t->window.height;
     int wifi=wifi_visible(t);
-    int top=t->settings_wifi?88:132;
-    desk_table_configure(&t->wifi_table,wifi?(struct desk_rect){16,top,w-32,h>top+118?h-top-118:0}:(struct desk_rect){0},wifi);
+    int top=t->settings_wifi?88:h<320?94:132;
+    int footer=h<320?108:118;
+    desk_table_configure(&t->wifi_table,wifi?(struct desk_rect){16,top,w-32,h>top+footer?h-top-footer:0}:(struct desk_rect){0},wifi);
     int controlled=wifi_control(t);
     int offer_save=0;
 #ifdef SRV_WIFI_JOIN_SAVE
@@ -406,8 +408,19 @@ void tool_wifi_layout(struct tool *t) {
     desk_button_configure(&t->buttons[11],offer_save?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},
         offer_save && (!entering || (t->wifi_join.length>=8 && !t->wifi_overflow)));
 #endif
-    desk_button_configure(&t->buttons[5],wifi && !controlled?(struct desk_rect){16,h-104,164,28}:(struct desk_rect){0},!controlled && wifi_selectable(t));
-    desk_button_configure(&t->buttons[6],wifi && (!(t->wifi.flags&SRV_WIFI_PROFILES) || t->wifi.adapter_count>1)?(struct desk_rect){controlled?244:192,h-104,controlled?124:164,28}:(struct desk_rect){0},wifi && t->wifi_valid && t->wifi.adapter_count>1);
+    int select_w=w<372?(w-40)/2:164;
+    int adapter=wifi && (!(t->wifi.flags&SRV_WIFI_PROFILES) || t->wifi.adapter_count>1);
+    int adapter_x=controlled?(w<384?16:244):24+select_w;
+    int adapter_y=controlled && w<384?h-70:h-104;
+    if(controlled && w<384 && (t->wifi.flags&SRV_WIFI_PROFILES)) adapter_x=208;
+    int adapter_w=w-16-adapter_x;
+    for(unsigned i=0;i<t->ui.count;i++) {
+        if(t->ui.controls[i].id==SYSTEM_WIFI_SELECT)t->ui.controls[i].label=w<340?"Select":"Select network";
+        if(t->ui.controls[i].id==SYSTEM_WIFI_ADAPTER)t->ui.controls[i].label=adapter_w<116?"Next":"Next adapter";
+    }
+    if(adapter_w>164)adapter_w=164;
+    desk_button_configure(&t->buttons[5],wifi && !controlled?(struct desk_rect){16,h-104,select_w,28}:(struct desk_rect){0},!controlled && wifi_selectable(t));
+    desk_button_configure(&t->buttons[6],adapter?(struct desk_rect){adapter_x,adapter_y,adapter_w,28}:(struct desk_rect){0},wifi && t->wifi_valid && t->wifi.adapter_count>1);
     desk_button_configure(&t->buttons[7],controlled?(struct desk_rect){16,h-104,100,28}:(struct desk_rect){0},wifi_can_connect(t));
     desk_button_configure(&t->buttons[8],controlled && !offer_save?(struct desk_rect){124,h-104,112,28}:(struct desk_rect){0},wifi_can_disconnect(t));
 }
@@ -567,7 +580,10 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
         snprintf(state,sizeof state,"%s%s · %u network%s%s",t->wifi.adapter,number,
             t->wifi.count,t->wifi.count==1?"":"s",status);
     }
-    desk_label_draw(c,(struct desk_rect){16,t->settings_wifi?54:98,c->width-32,26},theme->body,state,theme->text);
+    int second=((t->wifi.flags&SRV_WIFI_PROFILES) && (c->width<444 || t->wifi.adapter_count>1)) ||
+        (wifi_control(t) && c->width<384);
+    if(second && !t->settings_wifi && t->wifi_notice[0])snprintf(state,sizeof(state),"%s",t->wifi_notice);
+    desk_label_ellipsis(c,(struct desk_rect){16,t->settings_wifi?54:c->height<320?66:98,c->width-32,26},theme->body,state,theme->text);
 #ifdef SRV_WIFI_JOIN_PSK
     if(t->wifi_join.select.owner) {
         char mask[64]={0};
@@ -593,13 +609,26 @@ void tool_wifi_draw(struct tool *t,struct desk_canvas *c) {
         connection==SRV_WIFI_DISCONNECTED?"Select the network to reconnect.":
         connection==SRV_WIFI_DISCONNECTING?"Finishing network activity.":
         connection?"":wifi_control(t)?"Select a network to connect.":"Refresh updates saved discovery results.";
-    int offset=(t->wifi.flags&SRV_WIFI_PROFILES) && (c->width<444 || t->wifi.adapter_count>1)?36:64;
+    if(second && !t->settings_wifi) return; /* The System status line owns the final row. */
+    int offset=second?36:64;
     desk_label_draw(c,(struct desk_rect){16,c->height-offset,c->width-32,24},theme->body,t->wifi_notice[0]?t->wifi_notice:hint,theme->muted);
 }
+static void system_tabs(struct tool *t) {
+    static const struct desk_tab full[]={{SYSTEM_PROCESSES,"Processes",0},{SYSTEM_NETWORK,"Network",0},
+        {SYSTEM_DEVICES,"Devices",0},{SYSTEM_SENSORS,"Sensors",0},{SYSTEM_WIFI,"Wi-Fi",0}};
+    static const struct desk_tab compact[]={{SYSTEM_PROCESSES,"PID",0},{SYSTEM_NETWORK,"Net",0},
+        {SYSTEM_DEVICES,"HW",0},{SYSTEM_SENSORS,"Env",0},{SYSTEM_WIFI,"WiFi",0}};
+    int w=t->window.width,inset=w<340?4:16;
+    const struct desk_tab *items=(w-2*inset)/5-16<desk_text_width(&desk_font_16,"Processes")?compact:full;
+    if(!t->system_tabs.count || strcmp(t->system_tabs.items[0].label,items[0].label))
+        desk_tabs_items(&t->system_tabs,items,5);
+    int small=t->window.height<320;
+    desk_tabs_configure(&t->system_tabs,(struct desk_rect){inset,small?6:12,w-2*inset,small?26:34},1);
+}
+
 void tool_system_init(struct tool *t) {
     desk_tabs_init(&t->system_tabs);
-    const struct desk_tab tabs[]={{SYSTEM_PROCESSES,"Processes",0},{SYSTEM_NETWORK,"Network",0},{SYSTEM_DEVICES,"Devices",0},{SYSTEM_SENSORS,"Sensors",0},{SYSTEM_WIFI,"Wi-Fi",0}};
-    desk_tabs_items(&t->system_tabs,tabs,5);
+    system_tabs(t);
     tool_wifi_init(t);
     desk_table_init(&t->device_table);
     static const struct desk_table_column device_columns[]={{"Device",0,0,0},{"Vendor:product",132,0,0},{"Location",112,0,0},{"State",160,0,0}};
@@ -614,28 +643,42 @@ void tool_system_init(struct tool *t) {
     desk_ui_add(&t->ui,SYSTEM_NETWORK_TABLE,DESK_CONTROL_TABLE,&t->network_table,NULL);
     desk_table_init(&t->table);desk_table_columns(&t->table,columns,5);desk_table_sort_indicator(&t->table,1,0);
     desk_ui_add(&t->ui,SYSTEM_TABLE,DESK_CONTROL_TABLE,&t->table,NULL);
-    desk_ui_add(&t->ui,SYSTEM_PAUSE,DESK_CONTROL_BUTTON,&t->buttons[0],"Pause");
     desk_ui_add(&t->ui,SYSTEM_REFRESH,DESK_CONTROL_BUTTON,&t->buttons[1],"Refresh");
+    desk_ui_add(&t->ui,SYSTEM_PAUSE,DESK_CONTROL_BUTTON,&t->buttons[0],"Pause");
+    desk_ui_add(&t->ui,SYSTEM_SETTINGS,DESK_CONTROL_BUTTON,&t->buttons[12],"Settings");
     desk_ui_add(&t->ui,SYSTEM_DIAGNOSTICS,DESK_CONTROL_BUTTON,&t->buttons[2],"Diagnostics");
     desk_ui_add(&t->ui,SYSTEM_BATTERY_START,DESK_CONTROL_BUTTON,&t->buttons[3],"Start monitoring");
     desk_ui_add(&t->ui,SYSTEM_BATTERY_STOP,DESK_CONTROL_BUTTON,&t->buttons[4],"Stop monitoring");
+    for(int i=0;i<=12;i++) desk_button_centered(&t->buttons[i],1);
     tool_system_refresh(t,1);desk_log("desktools: system-ready processes=%d total=%llu\n",t->process_count,(unsigned long long)t->system_memory.total_bytes);
 }
 void tool_system_layout(struct tool *t) {
     int w=t->window.width,h=t->window.height;
-    desk_button_configure(&t->buttons[0],(struct desk_rect){w-196,18,80,28},1);
-    desk_button_configure(&t->buttons[1],(struct desk_rect){w-104,18,88,28},1);
-    desk_button_configure(&t->buttons[2],w>=500?(struct desk_rect){w-324,18,116,28}:(struct desk_rect){0},w>=500);
-    desk_tabs_configure(&t->system_tabs,(struct desk_rect){16,56,w-32,32},1);
+    int small=h<320,top=small?94:132;
+    int y=small?38:56,height=small?26:32;
+    for(unsigned i=0;i<t->ui.count;i++) {
+        if(t->ui.controls[i].id==SYSTEM_BATTERY_START)t->ui.controls[i].label=w<360?"Start":"Start monitoring";
+        if(t->ui.controls[i].id==SYSTEM_BATTERY_STOP)t->ui.controls[i].label=w<360?"Stop":"Stop monitoring";
+    }
+    int button=w<480?(w-48)/3:96;
+    struct desk_rect hidden={0};
+    system_tabs(t);
+    desk_button_configure(&t->buttons[1],(struct desk_rect){16,y,button,height},1);
+    desk_button_configure(&t->buttons[0],(struct desk_rect){24+button,y,button,height},1);
+    desk_button_configure(&t->buttons[2],w>=480?(struct desk_rect){w-248,y,116,height}:hidden,w>=480);
+    int settings=w>=480?108:button;
+    desk_button_configure(&t->buttons[12],(struct desk_rect){w-16-settings,y,settings,height},1);
     tool_wifi_layout(t);
-    int page=desk_tabs_selected(&t->system_tabs),network=page==SYSTEM_NETWORK,devices=page==SYSTEM_DEVICES;
-    desk_table_configure(&t->sensor_table,page==SYSTEM_SENSORS?(struct desk_rect){16,132,w-32,h>250?h-250:0}:(struct desk_rect){0},page==SYSTEM_SENSORS);
+    int page=desk_tabs_selected(&t->system_tabs),sensors=page==SYSTEM_SENSORS;
+    int control_y=h-(small?66:104),control_w=w<372?(w-40)/2:164;
+    desk_table_configure(&t->sensor_table,sensors?(struct desk_rect){16,top,w-32,control_y-top-(small?6:14)}:hidden,sensors);
     struct desk_battery_controls control=desk_battery_controls(&t->battery,&t->battery_control);
-    desk_button_configure(&t->buttons[3],page==SYSTEM_SENSORS?(struct desk_rect){16,h-104,164,28}:(struct desk_rect){0},page==SYSTEM_SENSORS && control.start);
-    desk_button_configure(&t->buttons[4],page==SYSTEM_SENSORS?(struct desk_rect){192,h-104,164,28}:(struct desk_rect){0},page==SYSTEM_SENSORS && control.stop);
-    desk_table_configure(&t->device_table,devices?(struct desk_rect){16,132,w-32,h>206?h-206:0}:(struct desk_rect){0},devices);
-    desk_table_configure(&t->table,page!=SYSTEM_PROCESSES?(struct desk_rect){0}:(struct desk_rect){16,158,w-32,h>232?h-232:0},page==SYSTEM_PROCESSES);
-    desk_table_configure(&t->network_table,network?(struct desk_rect){16,132,w-32,h>176?h-176:0}:(struct desk_rect){0},network);
+    desk_button_configure(&t->buttons[3],sensors?(struct desk_rect){16,control_y,control_w,28}:hidden,sensors && control.start);
+    desk_button_configure(&t->buttons[4],sensors?(struct desk_rect){24+control_w,control_y,control_w,28}:hidden,sensors && control.stop);
+    int footer=small?38:74,process_top=small?108:158;
+    desk_table_configure(&t->device_table,page==SYSTEM_DEVICES?(struct desk_rect){16,top,w-32,h-top-footer}:hidden,page==SYSTEM_DEVICES);
+    desk_table_configure(&t->table,page==SYSTEM_PROCESSES?(struct desk_rect){16,process_top,w-32,h-process_top-footer}:hidden,page==SYSTEM_PROCESSES);
+    desk_table_configure(&t->network_table,page==SYSTEM_NETWORK?(struct desk_rect){16,top,w-32,h-top-38}:hidden,page==SYSTEM_NETWORK);
 }
 void tool_system_action(struct tool *t,struct desk_action a) {
     if(a.id==SYSTEM_TABLE && (a.flags&DESK_TABLE_SORT)) {
@@ -658,6 +701,7 @@ void tool_system_action(struct tool *t,struct desk_action a) {
         tool_system_layout(t);t->window.dirty=1;
         desk_log("battery-ui: request=%u result=%ld serial=%llu epoch=%llu\n",op,result,(unsigned long long)t->battery_control.serial,(unsigned long long)t->battery.epoch);
     }
+    if(a.id==SYSTEM_SETTINGS) tool_launch(t,DESK_APP_SETTINGS,"");
     if(a.id==SYSTEM_DIAGNOSTICS) tool_launch(t,DESK_APP_NETWORK,"");
     if(a.id==SYSTEM_REFRESH) tool_system_refresh(t,1);
     if(a.id==SYSTEM_PAUSE) {
@@ -668,33 +712,38 @@ void tool_system_action(struct tool *t,struct desk_action a) {
 }
 void tool_system_draw(struct tool *t,struct desk_canvas *c) {
     struct desk_theme resolved=desk_app_theme(&t->window);const struct desk_theme *theme=&resolved;
-    desk_label_draw(c,(struct desk_rect){16,18,c->width-(c->width>=500?352:224),30},theme->heading,"System",theme->text);
+    int small=c->height<320;
+    struct desk_rect summary={16,small?66:98,c->width-32,26};
     if(desk_tabs_selected(&t->system_tabs)==SYSTEM_WIFI) {
         tool_wifi_draw(t,c);return;
     }
     if(desk_tabs_selected(&t->system_tabs)==SYSTEM_NETWORK) {
-        desk_label_draw(c,(struct desk_rect){16,98,c->width-32,26},theme->body,network_state(t),theme->text);return;
+        desk_label_ellipsis(c,summary,theme->body,network_state(t),theme->text);return;
     }
     if(desk_tabs_selected(&t->system_tabs)==SYSTEM_SENSORS) {
         const char *state=(t->thermal_fresh || t->smc_fresh || desk_battery_view(&t->battery).fresh)?"Sensors · updates every second":t->thermal_valid&&t->thermal.samples?"Sensor readings are stale":"No active sensor provider";
-        desk_label_draw(c,(struct desk_rect){16,98,c->width-32,26},theme->body,state,theme->text);
-        desk_label_draw(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,t->battery_notice[0]?t->battery_notice:desk_battery_controls(&t->battery,&t->battery_control).message,theme->muted);return;
+        desk_label_ellipsis(c,summary,theme->body,small && t->battery_notice[0]?t->battery_notice:state,theme->text);
+        if(!small)desk_label_ellipsis(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,t->battery_notice[0]?t->battery_notice:desk_battery_controls(&t->battery,&t->battery_control).message,theme->muted);
+        return;
     }
     char label[128];
     if(desk_tabs_selected(&t->system_tabs)==SYSTEM_DEVICES) {
         snprintf(label,sizeof(label),"%u PCI functions · %u USB devices%s",t->device_pci_count,t->device_usb_count,t->devices_valid?"":" · incomplete inventory");
-        desk_label_draw(c,(struct desk_rect){16,98,c->width-32,26},theme->body,label,theme->text);
-        desk_label_draw(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,"Detected hardware may still need a driver. Inventory reflects this boot.",theme->muted);return;
+        desk_label_ellipsis(c,summary,theme->body,label,theme->text);
+        if(!small)desk_label_ellipsis(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,"Detected hardware may still need a driver. Inventory reflects this boot.",theme->muted);
+        return;
     }
     if(t->system_memory_valid) {
         struct srv_meminfo *m=&t->system_memory;
-        snprintf(label,sizeof(label),"Memory: %llu MiB used · %llu MiB free · %llu MiB RAM",
+        if(c->width<520)snprintf(label,sizeof(label),"%llu of %llu MiB used",
+            (unsigned long long)(m->used_bytes/1048576),(unsigned long long)(m->total_bytes/1048576));
+        else snprintf(label,sizeof(label),"Memory: %llu MiB used · %llu MiB free · %llu MiB RAM",
             (unsigned long long)(m->used_bytes/1048576),(unsigned long long)(m->free_bytes/1048576),(unsigned long long)(m->total_bytes/1048576));
     } else strcpy(label,"Memory information unavailable");
-    desk_label_draw(c,(struct desk_rect){16,98,c->width-32,26},theme->body,label,theme->text);
-    struct desk_rect bar={16,134,c->width-32,8};desk_fill(c,bar,theme->border);
+    desk_label_ellipsis(c,summary,theme->body,label,theme->text);
+    struct desk_rect bar={16,small?94:134,c->width-32,8};desk_fill(c,bar,theme->border);
     if(t->system_memory_valid && t->system_memory.total_bytes && t->system_memory.used_bytes<=t->system_memory.total_bytes) {
         bar.w=(int)((uint64_t)bar.w*t->system_memory.used_bytes/t->system_memory.total_bytes);desk_fill(c,bar,theme->accent);
     }
-    desk_label_draw(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,"Mapped = private user pages; shared surfaces and kernel memory excluded.",theme->muted);
+    if(!small)desk_label_ellipsis(c,(struct desk_rect){16,c->height-64,c->width-32,24},theme->body,"Mapped = private user pages; shared surfaces and kernel memory excluded.",theme->muted);
 }

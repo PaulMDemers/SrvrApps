@@ -4,6 +4,7 @@
 #include <srvros/desk_paths.h>
 #include <srvros/desk_app.h>
 #include <srvros/desk_ui.h>
+#include <srvros/desk_toolbar.h>
 #include <srvros/desk_color_panel.h>
 #include <srvros/desk_dialog.h>
 #include <srvros/desk_file_picker.h>
@@ -19,13 +20,27 @@
 #include <stdlib.h>
 #include <string.h>
 enum { SK_NEW=1,SK_OPEN,SK_SAVE,SK_COLOR,SK_UNDO,SK_REDO,SK_FIT,SK_ACTUAL,SK_OUT,SK_IN,SK_CLOSE,SK_CLEAR,SK_STOP,
-    SK_TOOLS=20,SK_SIZE,SK_CANVAS,SK_PEN=30,SK_LINE,SK_BOX,SK_PAN,SK_KEEP=50,SK_DISCARD,SK_SAVE_FIRST };
+    SK_MORE=20,SK_SIZE,SK_CANVAS,SK_SMALLER,SK_LARGER,
+    SK_PEN=30,SK_LINE,SK_BOX,SK_PAN,SK_PICK,SK_ERASER,SK_FILL,SK_KEEP=50,SK_DISCARD,SK_SAVE_FIRST };
+static const struct desk_menu_item strip[]={
+    {SK_OPEN,0,"Open","Ctrl-O"},{SK_NEW,0,"New","Ctrl-N"},{SK_SAVE,0,"Save copy","Ctrl-S"},
+    {SK_PEN,0,"Pen","B"},{SK_LINE,0,"Line","L"},{SK_BOX,0,"Box","R"},{SK_PAN,0,"Pan","H"},
+    {SK_PICK,0,"Pick","I"},{SK_ERASER,0,"Eraser","E"},{SK_FILL,0,"Fill","F"},
+    {SK_UNDO,0,"Undo","Ctrl-Z"},{SK_REDO,0,"Redo","Ctrl-Shift-Z"},{SK_COLOR,0,"Color","Ctrl-K"},
+    {SK_SMALLER,0,"Size −","["},{SK_LARGER,0,"Size +","]"},{SK_CLEAR,0,"Clear",""},
+    {SK_FIT,0,"Fit","0"},{SK_ACTUAL,0,"100%","1"},{SK_OUT,0,"−","−"},{SK_IN,0,"+","+"}
+};
+enum { STRIP_COUNT=sizeof(strip)/sizeof(*strip) };
 struct sketch_app {
     struct desk_app window;
     struct desk_theme theme;
     struct desk_ui ui;
-    struct desk_button buttons[7];
-    struct desk_tabs tools;
+    struct desk_toolbar toolbar;
+    struct desk_flyout overflow;
+    struct desk_menu_item strip_items[STRIP_COUNT];
+    struct desk_rect swatch;
+    unsigned tool;
+    uint32_t color;
     struct desk_slider size;
     struct desk_paint paint;
     struct desk_bitmap bitmap;
@@ -61,18 +76,36 @@ static void focus_changed(void) {
     desk_color_panel_focus(&app.colors,app.window.focused && app.color_open);
     desk_dialog_focus(&app.dialog,app.window.focused && app.dialog_operation);app.window.dirty=1;
 }
-static void layout(void) {
-    int w=app.window.width,h=app.window.height,x=12;static const int widths[]={60,60,92,72,60,60,52};
-    for(unsigned i=0;i<7;i++) {
-        int visible=w>=600 || i<4,width=w>=600?widths[i]:(w-36)/4;
-        int enabled=i<3?!file_busy():i==4?!app.bitmap.active && app.bitmap.index>0:i==5?!app.bitmap.active && app.bitmap.index+1<app.bitmap.count:app.arena!=NULL;
-        desk_button_configure(&app.buttons[i],visible?(struct desk_rect){x,12,width,28}:(struct desk_rect){0},enabled && !app.image_job.busy);
-        if(visible) x+=width+(w>=600?8:4);
+static void apply_tool(void) {
+    enum desk_paint_tool tool=app.tool<=SK_PAN?(enum desk_paint_tool)(app.tool-SK_PEN):DESK_PAINT_PEN;
+    desk_paint_tool(&app.paint,tool,app.tool==SK_ERASER?0xffffff:app.color,app.size.value);
+}
+static void place_tools(void) {
+    for(unsigned i=0;i<STRIP_COUNT;i++) {
+        struct desk_menu_item *item=&app.strip_items[i];
+        unsigned id=item->id;
+        int disabled=app.image_job.busy;
+        if(id==SK_NEW || id==SK_OPEN || id==SK_SAVE) disabled=file_busy();
+        else if(id==SK_UNDO) disabled|=app.bitmap.active || !app.bitmap.index;
+        else if(id==SK_REDO) disabled|=app.bitmap.active || app.bitmap.index+1>=app.bitmap.count;
+        else if(id==SK_SMALLER) disabled|=app.size.value<=app.size.minimum;
+        else if(id==SK_LARGER) disabled|=app.size.value>=app.size.maximum;
+        else if(id==SK_IN) disabled|=app.paint.view.scale>=262144;
+        else if(id==SK_OUT) disabled|=app.paint.view.scale<=4096;
+        item->flags=(disabled?DESK_MENU_DISABLED:0)|(id==app.tool?DESK_MENU_CHECKED:0);
+        if(id>=SK_PEN && id<=SK_FILL) snprintf(item->label,sizeof(item->label),"%.36s%s",strip[i].label,id==app.tool?" *":"");
     }
-    app.ui.controls[2].label=w<600?"Save":"Save copy";
-    desk_tabs_configure(&app.tools,(struct desk_rect){12,48,w-24,28},!app.image_job.busy);
-    desk_slider_configure(&app.size,(struct desk_rect){84,84,w<360?w-96:240,28},!app.image_job.busy);
-    desk_paint_configure(&app.paint,(struct desk_rect){12,124,w-24,h-174},!app.image_job.busy);
+    desk_toolbar_layout(&app.toolbar,(struct desk_rect){6,4,app.window.width-12,32},app.theme.body,5);
+}
+static void layout(void) {
+    int w=app.window.width,h=app.window.height;
+    int slider=w/3<220?w/3:220;
+    int brush=app.tool==SK_PEN || app.tool==SK_LINE || app.tool==SK_BOX || app.tool==SK_ERASER;
+    desk_flyout_cancel(&app.overflow);
+    app.swatch=(struct desk_rect){7,45,20,20};
+    desk_slider_configure(&app.size,brush?(struct desk_rect){w-8-slider,41,slider,28}:(struct desk_rect){0},brush && !app.image_job.busy);
+    desk_paint_configure(&app.paint,(struct desk_rect){6,74,w-12,h-124},!app.image_job.busy);
+    place_tools();
     desk_picker_configure(&app.picker,(struct desk_rect){0,0,w,h});desk_color_panel_configure(&app.colors,(struct desk_rect){0,0,w,h});desk_dialog_configure(&app.dialog,(struct desk_rect){0,0,w,h});
     desk_ui_layout_changed(&app.ui);focus_changed();app.window.dirty=1;
 }
@@ -90,7 +123,7 @@ static void execute(unsigned operation) {
     if(operation==SK_CLOSE) { app.quit=1;return; }
     if(operation==SK_NEW) {
         if(document(640,360,NULL)) status("There is not enough memory for a new drawing.");
-        else { app.path[0]=0;status("Draw with Pen, Line or Box. Pan moves a zoomed canvas.");layout();desk_ui_focus(&app.ui,SK_CANVAS); }
+        else { app.path[0]=0;status("Click the swatch to change color. More shows additional tools.");layout();desk_ui_focus(&app.ui,SK_CANVAS); }
     } else if(operation==SK_OPEN) picker_open(DESK_PICKER_OPEN);
 }
 static void request(unsigned operation) {
@@ -125,7 +158,7 @@ static void color_action(struct desk_action a) {
     if(a.id==DESK_COLOR_COPY) {
         if(!app.clipboard.mode && !desk_clipboard_copy(&app.clipboard,app.window.server,app.colors.hex,7,srv_ticks())) app.clip_action=0;
     } else if(a.id==DESK_COLOR_ACCEPT || a.id==DESK_COLOR_CANCEL) {
-        if(a.id==DESK_COLOR_ACCEPT) { desk_paint_tool(&app.paint,app.paint.tool,app.colors.color,app.paint.size);desk_log("desksketch: color=%06x\n",app.paint.color); }
+        if(a.id==DESK_COLOR_ACCEPT) { app.color=app.colors.color;apply_tool();desk_log("desksketch: color=%06x\n",app.color); }
         app.color_open=0;layout();desk_ui_focus(&app.ui,SK_CANVAS);
     }
 }
@@ -247,12 +280,24 @@ static void action(struct desk_action a) {
         if(a.flags&DESK_WIDGET_ACTIVATED) { layout();desk_log("desksketch: stroke revision=%llu tool=%u\n",(unsigned long long)desk_bitmap_revision(&app.bitmap),app.paint.tool); }
         return;
     }
-    if(a.id==SK_SIZE && (a.flags&DESK_WIDGET_CHANGED)) desk_paint_tool(&app.paint,app.paint.tool,app.paint.color,app.size.value);
-    if(a.id==SK_TOOLS && (a.flags&DESK_WIDGET_CHANGED)) desk_paint_tool(&app.paint,desk_tabs_selected(&app.tools)-1,app.paint.color,app.paint.size);
+    if(a.id==SK_SIZE) {
+        if(a.flags&DESK_WIDGET_CHANGED) { apply_tool();place_tools(); }
+        if(a.flags&DESK_WIDGET_ACTIVATED) desk_ui_focus(&app.ui,SK_CANVAS);
+        return;
+    }
     if(!(a.flags&DESK_WIDGET_ACTIVATED)) return;
+    if(a.id==SK_MORE) {
+        struct desk_rect r=app.toolbar.more.frame;
+        if(app.toolbar.overflow_count && !desk_ui_captured(&app.ui)) {
+            desk_flyout_open(&app.overflow,app.toolbar.overflow,app.toolbar.overflow_count,NULL,0,r.x,r.y+r.h,
+                (struct desk_rect){0,0,app.window.width,app.window.height},app.theme.body,1);
+            app.window.dirty=1;
+        }
+        return;
+    }
     if(a.id==SK_NEW || a.id==SK_OPEN || a.id==SK_CLOSE) { request(a.id);return; }
     if(a.id==SK_SAVE) { if(!file_busy()) picker_open(DESK_PICKER_SAVE);return; }
-    if(a.id==SK_COLOR) { if(app.image_job.busy) return;desk_color_panel_open(&app.colors,app.paint.color);app.color_open=1;layout();return; }
+    if(a.id==SK_COLOR) { if(app.image_job.busy) return;desk_color_panel_open(&app.colors,app.color);app.color_open=1;layout();return; }
     if(app.image_job.busy) {
         if(a.id==SK_STOP) { desk_image_job_cancel(&app.image_job);status("Opening canceled. The drawing was kept.");layout(); }return;
     }
@@ -263,23 +308,78 @@ static void action(struct desk_action a) {
     else if(a.id==SK_ACTUAL) desk_image_actual(&app.paint.view);
     else if(a.id==SK_IN) desk_image_zoom(&app.paint.view,1);
     else if(a.id==SK_OUT) desk_image_zoom(&app.paint.view,-1);
-    else if(a.id>=SK_PEN && a.id<=SK_PAN) { desk_paint_tool(&app.paint,a.id-SK_PEN,app.paint.color,app.paint.size);desk_tabs_select(&app.tools,a.id-SK_PEN+1); }
+    else if(a.id==SK_SMALLER || a.id==SK_LARGER) { desk_slider_set(&app.size,app.size.value+(a.id==SK_SMALLER?-1:1));apply_tool(); }
+    else if(a.id>=SK_PEN && a.id<=SK_FILL) { app.tool=a.id;apply_tool(); }
     layout();desk_ui_focus(&app.ui,SK_CANVAS);desk_log("desksketch: action=%u revision=%llu\n",a.id,(unsigned long long)desk_bitmap_revision(&app.bitmap));
+}
+/* A flat drawing uses opaque pixels. Recolor on enqueue, so a four-way
+ * flood fill visits each pixel at most once and commits as a single edit. */
+static int fill_region(struct desk_bitmap *b,unsigned x,unsigned y,uint32_t color) {
+    uint32_t start=y*b->width+x,original=b->pixels[start],replacement=color|0xff000000u;
+    if(original==replacement) return 0;
+    size_t bytes=(size_t)b->width*b->height*sizeof(uint32_t);
+    uint32_t *queue=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    if(queue==MAP_FAILED) return -1;
+    if(desk_bitmap_begin(b)) { munmap(queue,bytes);return -1; }
+    unsigned head=0,tail=0;
+    queue[tail++]=start;b->pixels[start]=replacement;
+    while(head<tail) {
+        uint32_t pos=queue[head++],px=pos%b->width,py=pos/b->width;
+        uint32_t neighbors[4];unsigned n=0;
+        if(px) neighbors[n++]=pos-1;
+        if(px+1<b->width) neighbors[n++]=pos+1;
+        if(py) neighbors[n++]=pos-b->width;
+        if(py+1<b->height) neighbors[n++]=pos+b->width;
+        for(unsigned i=0;i<n;i++) {
+            uint32_t next=neighbors[i];
+            if(b->pixels[next]==original) { b->pixels[next]=replacement;queue[tail++]=next; }
+        }
+    }
+    munmap(queue,bytes);
+    return desk_bitmap_commit(b);
+}
+static void pointer(struct desk_widget_event e,uint64_t now) {
+    if(e.pressed && e.down && app.ui.active && !app.image_job.busy && !desk_ui_flyout_active(&app.ui)) {
+        if(desk_widget_contains(app.swatch,e.x,e.y)) {
+            action((struct desk_action){SK_COLOR,DESK_WIDGET_ACTIVATED});return;
+        }
+        if((app.tool==SK_PICK || app.tool==SK_FILL) && desk_widget_contains(app.paint.view.frame,e.x,e.y)) {
+            int32_t x,y;
+            if(!desk_image_point(&app.paint.view,e.x,e.y,0,&x,&y)) return;
+            desk_ui_focus(&app.ui,SK_CANVAS);
+            if(app.tool==SK_PICK) {
+                app.color=app.bitmap.pixels[(size_t)y*app.bitmap.width+x]&0xffffffu;
+                apply_tool();status("Color sampled.");
+            } else {
+                int result=fill_region(&app.bitmap,x,y,app.color);
+                status(result<0?"There is not enough memory to fill this area.":result?"Filled region.":"Color unchanged.");
+                layout();
+            }
+            return;
+        }
+    }
+    action(desk_ui_pointer(&app.ui,e,now));
 }
 static void key(const struct srv_key_event *k) {
     if(app.dialog_operation) { dialog_action(desk_dialog_key(&app.dialog,k));return; }
     if(app.color_open) { color_action(desk_color_panel_key(&app.colors,k));return; }
     if(app.picker_mode) { picker_action(desk_picker_key(&app.picker,k));return; }
+    if(desk_ui_flyout_active(&app.ui)) { action(desk_ui_key(&app.ui,k));return; }
     unsigned id=0;
     if((k->flags&SRV_KEY_DOWN_EVENT) && !(k->flags&SRV_KEY_REPEAT)) {
         if((k->modifiers&(SRV_KEY_CTRL|SRV_KEY_META)) && !(k->modifiers&SRV_KEY_ALT)) {
             if(k->usage==17) id=SK_NEW;else if(k->usage==18) id=SK_OPEN;else if(k->usage==22) id=SK_SAVE;else if(k->usage==26) id=SK_CLOSE;
-            else if(k->usage==29) id=k->modifiers&SRV_KEY_SHIFT?SK_REDO:SK_UNDO;else if(k->usage==14) id=SK_COLOR;
+            else if(k->usage==29) id=k->modifiers&SRV_KEY_SHIFT?SK_REDO:SK_UNDO;else if(k->usage==14) id=SK_COLOR;else if(k->usage==28) id=SK_REDO;
         } else if(!(k->modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META))) {
             if(k->usage==SRV_KEY_ESCAPE && app.image_job.busy) id=SK_STOP;
             else if(k->codepoint=='b') id=SK_PEN;else if(k->codepoint=='l') id=SK_LINE;else if(k->codepoint=='r') id=SK_BOX;else if(k->codepoint=='h') id=SK_PAN;
+            else if(k->codepoint=='i') id=SK_PICK;else if(k->codepoint=='e') id=SK_ERASER;else if(k->codepoint=='f') id=SK_FILL;
+            else if(k->codepoint=='[') id=SK_SMALLER;else if(k->codepoint==']') id=SK_LARGER;
+            else if(k->codepoint=='0') id=SK_FIT;else if(k->codepoint=='1') id=SK_ACTUAL;
+            else if(k->codepoint=='+' || k->codepoint=='=') id=SK_IN;else if(k->codepoint=='-') id=SK_OUT;
         }
     }
+    if(id>=SK_FIT && id<=SK_IN && app.paint.drawing) return;
     if(id) action((struct desk_action){id,DESK_WIDGET_ACTIVATED});else action(desk_ui_key(&app.ui,k));
 }
 static void menus(void) {
@@ -290,33 +390,55 @@ static void menus(void) {
         {SK_STOP,blocked|(!app.image_job.busy?DESK_MENU_DISABLED:0),"Cancel opening","Esc"},{SK_CLOSE,blocked,"Close window","Ctrl-W"},
         {0,DESK_MENU_HEADING,"Edit",""},{SK_UNDO,edits|(!app.bitmap.index?DESK_MENU_DISABLED:0),"Undo","Ctrl-Z"},
         {SK_REDO,edits|(app.bitmap.index+1>=app.bitmap.count?DESK_MENU_DISABLED:0),"Redo","Ctrl-Shift-Z"},{SK_CLEAR,edits,"Clear canvas",""},{SK_COLOR,edits,"Choose color…","Ctrl-K"},
-        {0,DESK_MENU_HEADING,"Tools",""},{SK_PEN,edits|(app.paint.tool==DESK_PAINT_PEN?DESK_MENU_CHECKED:0),"Pen","B"},
-        {SK_LINE,edits|(app.paint.tool==DESK_PAINT_LINE?DESK_MENU_CHECKED:0),"Line","L"},{SK_BOX,edits|(app.paint.tool==DESK_PAINT_BOX?DESK_MENU_CHECKED:0),"Box","R"},
-        {SK_PAN,edits|(app.paint.tool==DESK_PAINT_PAN?DESK_MENU_CHECKED:0),"Pan","H"},
+        {0,DESK_MENU_HEADING,"Tools",""},{SK_PEN,edits|(app.tool==SK_PEN?DESK_MENU_CHECKED:0),"Pen","B"},
+        {SK_LINE,edits|(app.tool==SK_LINE?DESK_MENU_CHECKED:0),"Line","L"},{SK_BOX,edits|(app.tool==SK_BOX?DESK_MENU_CHECKED:0),"Box","R"},
+        {SK_PAN,edits|(app.tool==SK_PAN?DESK_MENU_CHECKED:0),"Pan","H"},
+        {SK_PICK,edits|(app.tool==SK_PICK?DESK_MENU_CHECKED:0),"Pick color","I"},
+        {SK_ERASER,edits|(app.tool==SK_ERASER?DESK_MENU_CHECKED:0),"Eraser","E"},
+        {SK_FILL,edits|(app.tool==SK_FILL?DESK_MENU_CHECKED:0),"Fill","F"},
+        {SK_SMALLER,edits|(app.size.value<=app.size.minimum?DESK_MENU_DISABLED:0),"Smaller brush","["},
+        {SK_LARGER,edits|(app.size.value>=app.size.maximum?DESK_MENU_DISABLED:0),"Larger brush","]"},
         {0,DESK_MENU_HEADING,"View",""},{SK_FIT,edits|(app.paint.view.fit?DESK_MENU_CHECKED:0),"Fit in window","0"},
         {SK_ACTUAL,edits|(!app.paint.view.fit && app.paint.view.scale==65536?DESK_MENU_CHECKED:0),"Actual size","1"},
         {SK_IN,edits|(app.paint.view.scale>=262144?DESK_MENU_DISABLED:0),"Zoom in","+"},{SK_OUT,edits|(app.paint.view.scale<=4096?DESK_MENU_DISABLED:0),"Zoom out","−"}
     };
     desk_app_menus(&app.window,items,sizeof(items)/sizeof(*items));desk_app_menu_tick(&app.window);
 }
+static void tool_hint(char *hint,size_t capacity) {
+    if(app.tool==SK_PICK) snprintf(hint,capacity,"Pick · click to sample a color");
+    else if(app.tool==SK_FILL) snprintf(hint,capacity,"Fill · click a region to fill it");
+    else if(app.tool==SK_PAN) snprintf(hint,capacity,"Pan · drag to move the canvas");
+    else {
+        const char *label=app.tool==SK_PEN?"Pen":app.tool==SK_LINE?"Line":app.tool==SK_BOX?"Box":"Eraser";
+        if(app.window.width<480) snprintf(hint,capacity,"%s · %u px",label,app.paint.size);
+        else snprintf(hint,capacity,"%s · size %u · drag to %s",label,app.paint.size,app.tool==SK_ERASER?"erase":"draw");
+    }
+}
 static void draw(struct desk_canvas *c) {
-    app.theme=desk_app_theme(&app.window);if(app.window.preferences_valid && app.window.preferences.text_size==20) app.theme.body=&desk_font_20;struct desk_theme *t=&app.theme;desk_fill(c,(struct desk_rect){0,0,c->width,c->height},t->surface);desk_ui_draw(c,&app.ui,t);
-    char brush[24],detail[120];snprintf(brush,sizeof(brush),"Size %u",app.paint.size);
-    desk_label_draw(c,(struct desk_rect){12,86,68,24},&desk_font_16,brush,t->text);
-    if(c->width>=400) { desk_fill(c,(struct desk_rect){c->width-64,86,48,22},t->border);desk_fill(c,(struct desk_rect){c->width-62,88,44,18},app.paint.color); }
+    app.theme=desk_app_theme(&app.window);
+    if(app.window.preferences_valid && app.window.preferences.text_size==20) app.theme.body=&desk_font_20;
+    struct desk_theme *t=&app.theme;
+    desk_fill(c,c->clip,t->surface);
+    char hint[96],detail[120];tool_hint(hint,sizeof(hint));
+    desk_fill(c,app.swatch,t->border);desk_fill(c,desk_widget_inset(app.swatch,1),app.color);
+    int right=app.size.frame.w?app.size.frame.x:c->width;
+    desk_label_ellipsis(c,(struct desk_rect){36,55-t->body->line_height/2,right-44,28},t->body,hint,t->text);
     snprintf(detail,sizeof(detail),"%u × %u · %u%% · %s",app.bitmap.width,app.bitmap.height,(app.paint.view.scale*100u+32768)/65536,desk_bitmap_dirty(&app.bitmap)?"Edited":app.path[0]?"Unchanged":"New drawing");
     desk_label_ellipsis(c,(struct desk_rect){12,c->height-44,c->width-24,22},&desk_font_16,detail,t->text);
     desk_label_ellipsis(c,(struct desk_rect){12,c->height-22,c->width-24,22},&desk_font_16,app.status,t->muted);
+    desk_ui_draw(c,&app.ui,t);
     if(app.picker_mode) desk_picker_draw(c,&app.picker,t);
     if(app.color_open) desk_color_panel_draw(c,&app.colors,t);
     if(app.dialog_operation) desk_dialog_draw(c,&app.dialog,t);
 }
 static void initialize(void) {
     app.theme=desk_theme_quiet;desk_ui_init(&app.ui);desk_paint_init(&app.paint);desk_slider_init(&app.size);desk_slider_range(&app.size,1,32,1);desk_slider_set(&app.size,3);
-    desk_tabs_init(&app.tools);struct desk_tab tabs[]={{1,"Pen",0},{2,"Line",0},{3,"Box",0},{4,"Pan",0}};desk_tabs_items(&app.tools,tabs,4);
-    static const char *labels[]={"New","Open","Save copy","Color","Undo","Redo","Fit"};
-    for(unsigned i=0;i<7;i++) { desk_button_centered(&app.buttons[i],1);desk_ui_add(&app.ui,i+1,DESK_CONTROL_BUTTON,&app.buttons[i],labels[i]); }
-    desk_ui_add(&app.ui,SK_TOOLS,DESK_CONTROL_TABS,&app.tools,NULL);desk_ui_add(&app.ui,SK_SIZE,DESK_CONTROL_SLIDER,&app.size,NULL);desk_ui_add(&app.ui,SK_CANVAS,DESK_CONTROL_PAINT,&app.paint,NULL);
+    app.color=app.paint.color;app.tool=SK_PEN;
+    memcpy(app.strip_items,strip,sizeof(strip));
+    desk_flyout_init(&app.overflow);desk_ui_set_flyout(&app.ui,&app.overflow);
+    desk_toolbar_init(&app.toolbar,&app.ui,app.strip_items,STRIP_COUNT,SK_MORE);
+    desk_ui_add(&app.ui,SK_SIZE,DESK_CONTROL_SLIDER,&app.size,"Brush size");
+    desk_ui_add(&app.ui,SK_CANVAS,DESK_CONTROL_PAINT,&app.paint,"Canvas");
     desk_color_panel_init(&app.colors);desk_dialog_init(&app.dialog);desk_picker_init(&app.picker);desk_image_job_init(&app.image_job);desk_capture_job_init(&app.save_job);desk_clipboard_init(&app.clipboard,app.clipboard_data);
 }
 static int welcome_resource(void) {
@@ -335,7 +457,7 @@ static int welcome_resource(void) {
 }
 int main(int argc,char **argv) {
     initialize();if(document(640,360,NULL)) return 1;
-    if(!welcome_resource()) status("Pen, Line, Box or Pan · Ctrl-K chooses a color · Ctrl-S saves a BMP copy");
+    if(!welcome_resource()) status("Click the swatch to change color · Ctrl-S saves a BMP copy");
     int document_argument=getenv(SRV_BUNDLE_ROOT_ENV)?1:2;
     struct desk_file_identity identity={0};
     if(argc>document_argument && desk_identity_parse(getenv(DESK_DOCUMENT_ID_ENV),&identity))return 1;
@@ -360,7 +482,7 @@ int main(int argc,char **argv) {
                 if(app.dialog_operation) dialog_action(desk_dialog_pointer(&app.dialog,e,srv_monotonic_us()));
                 else if(app.color_open) color_action(desk_color_panel_pointer(&app.colors,e,srv_monotonic_us()));
                 else if(app.picker_mode) picker_action(desk_picker_pointer(&app.picker,e,srv_monotonic_us()));
-                else action(desk_ui_pointer(&app.ui,e,srv_monotonic_us()));
+                else pointer(e,srv_monotonic_us());
             } else if(p.type==DESK_SCROLL) {
                 if(app.picker_mode) picker_action(desk_picker_scroll(&app.picker,p.width,p.height,p.y));
                 else if(!modal()) action(desk_ui_scroll(&app.ui,p.width,p.height,p.x,p.y));

@@ -7,6 +7,7 @@
 #include <srvros/desk_dialog.h>
 #include <srvros/desk_prompt.h>
 #include <srvros/desk_searchbar.h>
+#include <srvros/desk_toolbar.h>
 #include <srvros/desk_popup.h>
 #include <srvros/desk_file_picker.h>
 #include <srvros/desk_chooser.h>
@@ -54,7 +55,7 @@ enum {
     CALC_PREVIOUS_BYTE, CALC_NEXT_BYTE, CALC_CATEGORY, CALC_FROM, CALC_TO, CALC_SWAP,
     CALC_HEX_FIRST=650, CALC_BIT_FIRST=670
 };
-enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT, TOOL_USB_OPEN, TOOL_USB_EJECT, TOOL_USB_NEXT, TOOL_SSD, TOOL_PAGE_BACK, TOOL_PAGE_NEXT };
+enum { TOOL_SD_MOUNT=80, TOOL_SD_OPEN, TOOL_SD_EJECT, TOOL_USB_OPEN, TOOL_USB_EJECT, TOOL_USB_NEXT, TOOL_SSD, TOOL_PAGE_BACK, TOOL_PAGE_NEXT, TOOL_FILE_VIEW, TOOL_FILTER, TOOL_FILE_MORE };
 #define CALC_HISTORY_LIMIT 16
 #define CALC_EXPRESSION_BYTES 256
 #define CALC_RESULT_BYTES 72
@@ -80,7 +81,14 @@ struct calc_draft {
 };
 enum tool_pending { TOOL_PENDING_NONE,TOOL_PENDING_NEW,TOOL_PENDING_OPEN,TOOL_PENDING_CLOSE };
 #define TOOL_HISTORY 24
-struct tool_location { char path[DESK_FILE_PATH];uint64_t selected;int scroll;unsigned offset; };
+enum { TOOL_TEXT_MORE=92, TOOL_QUICK_FIND, MENU_SAVE_AS=106 };
+enum file_view { FILE_ICONS=1, FILE_LIST, FILE_DETAILS };
+struct tool_location {
+    char path[DESK_FILE_PATH],filter[96];
+    uint64_t selected;
+    int scroll,view;
+    unsigned offset;
+};
 struct tool {
     int role,quit,worker_ready,modal,pending,closing,body_size,title_dirty,new_window;
     struct desk_app window;
@@ -94,6 +102,9 @@ struct tool {
     char info_path[DESK_FILE_PATH],info_notice[128];
     struct desk_prompt prompt;
     struct desk_searchbar search;
+    struct desk_toolbar text_tools;
+    struct desk_edit quick_find;
+    struct desk_button find_next;
     int search_open,search_focus;
     int prompt_mode,transfer_action;
     char transfer_folder[DESK_FILE_PATH];
@@ -126,6 +137,7 @@ struct tool {
     uint64_t display_serial,display_at,display_token;
     int display_pending,display_ready,display_selection_dirty,display_operation;
     struct desk_tabs settings_tabs;
+    struct desk_tabs appearance_tabs[3];
     struct desk_scrollbar settings_scroll;
     struct desk_button manage_users,change_password,idle_lock;
     char idle_lock_label[40];
@@ -220,6 +232,16 @@ struct tool {
     struct desk_file_entry entries[DESK_FILE_ENTRIES];
     char details[DESK_FILE_ENTRIES][32],file_dates[DESK_FILE_ENTRIES][24];
     int file_count;
+    struct desk_tabs file_views;
+    struct desk_collection_view grid;
+    struct desk_collection_slot tiles[DESK_FILE_ENTRIES];
+    uint64_t grid_selected;
+    int grid_pressed,grid_hover,grid_last,grid_mode;
+    uint64_t grid_click;
+    struct desk_edit filter;
+    struct desk_text_buffer filter_text;
+    char filter_store[2][96];
+    struct desk_button more_button;
     unsigned char marked[DESK_FILE_ENTRIES];
     unsigned mark_count;
     unsigned file_offset,file_pending_offset;
@@ -320,6 +342,7 @@ void tool_text_search_action(struct tool *tool,struct desk_action action);
 #define TOOL_TEXT_HISTORY_BYTES (4u*DESK_FILE_BYTES)
 int tool_text_history_prepare(struct tool *tool,struct desk_text_history *reserved);
 void tool_text_history_release(struct tool *tool);
+void tool_text_layout(struct tool *tool);
 void tool_text_init(struct tool *tool,const char *path,struct desk_file_identity identity);
 void tool_text_action(struct tool *tool,struct desk_action action);
 void tool_text_finish(struct tool *tool,int result);
@@ -337,6 +360,14 @@ void tool_files_prompt(struct tool *tool,struct desk_action action);
 void tool_files_mark(struct tool *tool,int clear);
 void tool_files_drop(struct tool *tool,unsigned serial);
 void tool_files_dialog(struct tool *tool,unsigned id);
+int tool_files_grid_key(struct tool *t,const struct srv_key_event *key);
+int tool_files_grid_pointer(struct tool *t,struct desk_widget_event e,uint64_t now);
+static inline int tool_files_grid_at(const struct tool *t,int x,int y) {
+    const struct desk_collection *c=&t->grid.collection;
+    int i=desk_collection_hit(c,x,y);
+    return i<0 || c->slots[i].item.header?-1:(int)c->slots[i].item.id-1;
+}
+int tool_files_path_click(struct tool *t,int x,int y);
 void tool_files_layout(struct tool *tool);
 void tool_files_draw(struct tool *tool,struct desk_canvas *canvas);
 void tool_files_init(struct tool *tool,const char *path);

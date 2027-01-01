@@ -16,6 +16,7 @@
 #include <srvros/desk_log.h>
 #include <srvros/profile_session.h>
 #include <srvros/desktop_drop.h>
+#include "files_grid.h"
 
 static const struct desk_table_column file_columns[]={
     {"Name",0,0,1},{"Kind",80,0,1},{"Size",108,1,1},{"Modified UTC",176,0,1}
@@ -64,7 +65,8 @@ static void remember_selection(struct tool *t) {
     struct tool_location *location=&t->locations[t->location_index];
     int selected=t->table.body.selected;
     location->selected=selected>=0 && selected<t->file_count?t->table_rows[selected].id:0;
-    location->scroll=t->table.body.scroll.offset;
+    location->view=t->grid_mode;
+    location->scroll=t->grid_mode?t->grid.collection.offset:t->table.body.scroll.offset;
 }
 static int list_page(struct tool *t,const char *path,unsigned offset) {
     char target[DESK_FILE_PATH];
@@ -190,13 +192,16 @@ static const char *sdxc_status_label(int state) {
 
 void tool_files_layout(struct tool *t) {
     int w=t->window.width,h=t->window.height,busy=t->job.busy || t->picker_mode,sidebar=w>=640,left=sidebar?164:16;
-    desk_button_configure(&t->buttons[7],(struct desk_rect){16,16,64,28},!busy && t->location_index>0);
-    desk_button_configure(&t->buttons[8],(struct desk_rect){88,16,80,28},!busy && t->location_index+1<t->location_count);
-    desk_button_configure(&t->buttons[0],(struct desk_rect){176,16,52,28},!busy && t->saved_path[0] && strcmp(t->saved_path,"/"));
-    desk_button_configure(&t->buttons[1],w>=324?(struct desk_rect){236,16,72,28}:(struct desk_rect){0},!busy && w>=324);
-    desk_button_configure(&t->buttons[2],w>=420?(struct desk_rect){316,16,88,28}:(struct desk_rect){0},!busy && w>=420);
-    for(int i=0;i<3;i++) { int x[]={412,500,612},width[]={80,104,80};
-        desk_button_configure(&t->buttons[4+i],w>=708?(struct desk_rect){x[i],16,width[i],28}:(struct desk_rect){0},!busy && !tool_files_on_ssd(t) && w>=708 && t->table.body.selected>=0); }
+    int tabs=w<480?186:w>=640?264:210,nav=w-tabs-24;
+    desk_tabs_configure(&t->file_views,(struct desk_rect){w-tabs-16,14,tabs,32},!busy);
+    desk_button_configure(&t->buttons[7],nav>=70?(struct desk_rect){16,16,54,28}:(struct desk_rect){0},!busy && nav>=70 && t->location_index>0);
+    desk_button_configure(&t->buttons[8],nav>=150?(struct desk_rect){74,16,76,28}:(struct desk_rect){0},!busy && nav>=150 && t->location_index+1<t->location_count);
+    desk_button_configure(&t->buttons[0],nav>=194?(struct desk_rect){154,16,40,28}:(struct desk_rect){0},!busy && nav>=194 && t->saved_path[0] && strcmp(t->saved_path,"/"));
+    desk_button_configure(&t->buttons[1],nav>=252?(struct desk_rect){198,16,54,28}:(struct desk_rect){0},!busy && nav>=252);
+    desk_button_configure(&t->buttons[2],(struct desk_rect){w-100,59,84,28},!busy);
+    int find=w>=640?172:w>=480?120:w>=360?88:0;
+    desk_edit_configure(&t->filter,find?(struct desk_rect){w-108-find,56,find,34}:(struct desk_rect){0},&desk_font_16,!busy && find);
+    desk_edit_configure(&t->path,(struct desk_rect){16,56,w-124-(find?find+52:0),34},&desk_font_16,!busy);
     for(int i=0;i<3;i++) desk_button_configure(&t->buttons[9+i],sidebar?(struct desk_rect){24,134+i*40,116,30}:(struct desk_rect){0},!busy && sidebar);
     int show_ssd=sidebar && t->ssd_present;
     desk_button_configure(&t->buttons[18],show_ssd?(struct desk_rect){24,250,116,30}:(struct desk_rect){0},show_ssd && !busy);
@@ -209,7 +214,6 @@ void tool_files_layout(struct tool *t) {
     desk_button_configure(&t->buttons[12],mount?card:(struct desk_rect){0},!busy && mount);
     desk_button_configure(&t->buttons[13],open?card:(struct desk_rect){0},!busy && open);
     desk_button_configure(&t->buttons[14],open?eject:(struct desk_rect){0},!busy && open);
-    desk_edit_configure(&t->path,(struct desk_rect){16,56,w-32,34},&desk_font_16,!busy);
     int table_top=sdxc && !sidebar?142:102;
     unsigned usb=SRV_USB_STATE(t->usb_volumes[t->usb_index]);
     int visible=t->usb_count>0,more=t->usb_count>1;
@@ -228,8 +232,53 @@ void tool_files_layout(struct tool *t) {
                           !busy && t->file_more);
     if(paged)table_top+=36;
     desk_table_configure(&t->table,(struct desk_rect){left,table_top,w-left-16,h-88-table_top},!busy);
-    desk_edit_configure(&t->name,(struct desk_rect){left,h-76,w-left-140,34},&desk_font_16,!busy && !tool_files_on_ssd(t));
-    desk_button_configure(&t->buttons[3],(struct desk_rect){w-132,h-73,116,28},!busy && !tool_files_on_ssd(t));
+    grid_layout(t,t->table.frame,!busy);
+    int writable=!busy && !tool_files_on_ssd(t),rename=w>=480;
+    int create=w-202-(rename?88:0);
+    desk_edit_configure(&t->name,(struct desk_rect){left,h-76,create-left-8,34},&desk_font_16,writable);
+    desk_button_configure(&t->buttons[3],(struct desk_rect){create,h-73,112,28},writable);
+    desk_button_configure(&t->buttons[4],rename?(struct desk_rect){w-170,h-73,80,28}:(struct desk_rect){0},writable && rename && t->table.body.selected>=0);
+    desk_button_configure(&t->more_button,(struct desk_rect){w-82,h-73,66,28},!busy);
+}
+
+/* Lay out the trailing components first. Reuse the same geometry for input
+ * and drawing, and leave the last component editable on click. */
+static int path_parts(struct tool *t,struct desk_canvas *canvas,int x,int y) {
+    if(t->path.focused || !t->saved_path[0] || strcmp(t->path_text.data,t->saved_path))return 0;
+    struct desk_rect r=desk_widget_inset(t->path.frame,4);
+    struct desk_theme theme=desk_app_theme(&t->window);
+    if(canvas)desk_fill(canvas,r,theme.surface);
+    char path[DESK_FILE_PATH];
+    strcpy(path,t->saved_path);
+    int last=strlen(path),width_needed=desk_text_width(theme.body,path)+18;
+    if(last>1) {
+        width_needed+=18;
+        for(int i=1;i<last;i++)
+            if(path[i]=='/')width_needed+=18-desk_text_width(theme.body,"/");
+    }
+    int right=r.x+(width_needed>r.w?r.w:width_needed);
+    while(last && right-r.x>24) {
+        int start=last;
+        while(start && path[start-1]!='/')start--;
+        if(last==1)start=0;
+        int width=desk_text_width(theme.body,path+start)+18;
+        if(width>right-r.x)width=right-r.x;
+        struct desk_rect part={right-width,r.y,width,r.h};
+        int parent=t->saved_path[last]!=0;
+        if(canvas) {
+            desk_label_ellipsis(canvas,(struct desk_rect){part.x+3,r.y+3,width-8,r.h-3},theme.body,path+start,parent?theme.accent:theme.text);
+            if(parent)desk_text(canvas,theme.body,right-12,r.y+3,">",theme.muted);
+        } else if(parent && desk_widget_contains(part,x,y)) {
+            list_directory(t,path);return 1;
+        }
+        if(!start)break;
+        last=start==1?1:start-1;
+        path[last]=0;right-=width;
+    }
+    return 0;
+}
+int tool_files_path_click(struct tool *t,int x,int y) {
+    return t->path.enabled && desk_widget_contains(t->path.frame,x,y) && path_parts(t,NULL,x,y);
 }
 void tool_files_draw(struct tool *t,struct desk_canvas *c) {
     struct desk_theme resolved=desk_app_theme(&t->window);
@@ -243,7 +292,9 @@ void tool_files_draw(struct tool *t,struct desk_canvas *c) {
             (struct desk_rect){narrow_label_x,106,t->window.width-narrow_label_x-16,28};
         desk_label_draw(c,label,resolved.body,sdxc_status_label(t->sdxc_state),resolved.muted);
     }
+    if(t->filter.frame.w) desk_label_draw(c,(struct desk_rect){t->filter.frame.x-44,62,40,24},resolved.body,"Find",resolved.muted);
     desk_ui_draw(c,&t->ui,&resolved);
+    path_parts(t,c,0,0);
 }
 void tool_files_init(struct tool *t,const char *path) {
     t->location_index=t->location_pending=-1;
@@ -252,15 +303,23 @@ void tool_files_init(struct tool *t,const char *path) {
         t->ssd_navigation=1;
         path="/ssd/usr/share/doc";
     }
+    static const struct desk_tab views[]={{FILE_ICONS,"Icons",0},{FILE_LIST,"List",0},{FILE_DETAILS,"Details",0}};
+    desk_tabs_init(&t->file_views);desk_tabs_items(&t->file_views,views,3);desk_tabs_select(&t->file_views,FILE_ICONS);
+    desk_collection_init(&t->grid.collection,t->tiles,DESK_FILE_ENTRIES,&t->grid_selected,1,grid_item,NULL,t);
+    t->grid.draw=grid_draw;
+    desk_text_buffer_init(&t->filter_text,t->filter_store[0],t->filter_store[1],sizeof(t->filter_store[0]));
+    desk_edit_init(&t->filter,&t->filter_text,0);
+    for(int i=0;i<=8;i++)desk_button_centered(&t->buttons[i],1);
+    desk_button_centered(&t->more_button,1);
     desk_table_init(&t->table);desk_table_columns(&t->table,file_columns,4);desk_table_sort_indicator(&t->table,0,0);
     desk_ui_add(&t->ui,TOOL_BACK,DESK_CONTROL_BUTTON,&t->buttons[7],"Back");
     desk_ui_add(&t->ui,TOOL_FORWARD,DESK_CONTROL_BUTTON,&t->buttons[8],"Forward");
     desk_ui_add(&t->ui,TOOL_UP,DESK_CONTROL_BUTTON,&t->buttons[0],"Up");
     desk_ui_add(&t->ui,TOOL_OPEN,DESK_CONTROL_BUTTON,&t->buttons[1],"Open");
+    desk_ui_add(&t->ui,TOOL_FILE_VIEW,DESK_CONTROL_TABS,&t->file_views,"View");
+    desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
+    desk_ui_add(&t->ui,TOOL_FILTER,DESK_CONTROL_EDIT,&t->filter,NULL);
     desk_ui_add(&t->ui,TOOL_REFRESH,DESK_CONTROL_BUTTON,&t->buttons[2],"Refresh");
-    desk_ui_add(&t->ui,TOOL_RENAME,DESK_CONTROL_BUTTON,&t->buttons[4],"Rename");
-    desk_ui_add(&t->ui,TOOL_DUPLICATE,DESK_CONTROL_BUTTON,&t->buttons[5],"Duplicate");
-    desk_ui_add(&t->ui,TOOL_DELETE,DESK_CONTROL_BUTTON,&t->buttons[6],"Delete");
     desk_ui_add(&t->ui,TOOL_HOME,DESK_CONTROL_BUTTON,&t->buttons[9],"Home");
     desk_ui_add(&t->ui,TOOL_VOLUME,DESK_CONTROL_BUTTON,&t->buttons[10],"Startup disk");
     desk_ui_add(&t->ui,TOOL_ROOT,DESK_CONTROL_BUTTON,&t->buttons[11],"System root");
@@ -273,10 +332,11 @@ void tool_files_init(struct tool *t,const char *path) {
     desk_ui_add(&t->ui,TOOL_USB_OPEN,DESK_CONTROL_BUTTON,&t->buttons[15],t->usb_label);
     desk_ui_add(&t->ui,TOOL_USB_EJECT,DESK_CONTROL_BUTTON,&t->buttons[16],"Eject");
     desk_ui_add(&t->ui,TOOL_USB_NEXT,DESK_CONTROL_BUTTON,&t->buttons[17],"Next");
-    desk_ui_add(&t->ui,TOOL_PATH,DESK_CONTROL_EDIT,&t->path,NULL);
     desk_ui_add(&t->ui,TOOL_LIST,DESK_CONTROL_TABLE,&t->table,NULL);
     desk_ui_add(&t->ui,TOOL_NAME,DESK_CONTROL_EDIT,&t->name,NULL);
     desk_ui_add(&t->ui,TOOL_MKDIR,DESK_CONTROL_BUTTON,&t->buttons[3],"New folder");
+    desk_ui_add(&t->ui,TOOL_RENAME,DESK_CONTROL_BUTTON,&t->buttons[4],"Rename");
+    desk_ui_add(&t->ui,TOOL_FILE_MORE,DESK_CONTROL_BUTTON,&t->more_button,"More");
     desk_text_buffer_set(&t->path_text,path && path[0]?path:desk_home(),strlen(path && path[0]?path:desk_home()));
     desk_text_buffer_set(&t->name_text,"New folder",10);
     t->sdxc_poll_tick=srv_ticks()-10;
@@ -408,9 +468,11 @@ static void launch_file(struct tool *t,int application,const char *path,const st
 /* Capture the dragged row first, then the other marks in display order.
  * Ordinary file commands continue to use only the current row. */
 void tool_files_drop(struct tool *t,unsigned serial) {
-    if(!serial || !tool_files_open_with_enabled(t) || t->table.body.pressed!=t->table.body.selected)return;
+    int pressed=t->grid_mode?t->grid_pressed:t->table.body.pressed;
+    if(!serial || !tool_files_open_with_enabled(t) || pressed!=t->table.body.selected)return;
+    t->grid_pressed=t->grid_last=-1;
     unsigned count=1;
-    int row=t->table.body.pressed,indices[DESK_DROP_MAX]={row};
+    int row=pressed,indices[DESK_DROP_MAX]={row};
     if(t->marked[row])for(int i=0;i<t->file_count && count<DESK_DROP_MAX;i++)
         if(t->marked[i] && i!=row && !t->entries[i].directory)indices[count++]=i;
     char paths[DESK_DROP_MAX][DESK_FILE_PATH];
@@ -499,11 +561,19 @@ void tool_files_dialog(struct tool *t,unsigned id) {
 void tool_files_action(struct tool *t,struct desk_action a) {
     if(t->job.busy || t->prompt_mode || t->modal || t->info_mode || t->picker_mode) return;
     if(a.id==TOOL_LIST && (a.flags&DESK_WIDGET_CHANGED)) {
-        for(int i=4;i<=6;i++) desk_button_configure(&t->buttons[i],t->buttons[i].frame,!tool_files_on_ssd(t) && t->window.width>=708 && t->table.body.selected>=0);
+        desk_button_configure(&t->buttons[4],t->buttons[4].frame,!tool_files_on_ssd(t) && t->window.width>=480 && t->table.body.selected>=0);
+    }
+    if(a.id==TOOL_FILE_VIEW && (a.flags&DESK_WIDGET_CHANGED)) {
+        tool_layout(t);desk_ui_focus(&t->ui,TOOL_LIST);
+        desk_log("desktools: files-view %d\n",(int)desk_tabs_selected(&t->file_views));return;
+    }
+    if(a.id==TOOL_FILE_MORE && (a.flags&DESK_WIDGET_ACTIVATED)) {
+        desk_ui_focus(&t->ui,TOOL_LIST);tool_context_open(t,0,0,1);return;
     }
     if(a.id==TOOL_LIST && (a.flags&DESK_TABLE_SORT)) {
         file_rows(t);desk_log("desktools: files-sort column=%d descending=%d\n",t->table.sort_column,t->table.descending);return;
     }
+    if(a.id==TOOL_FILTER && (a.flags&DESK_EDIT_SUBMIT)) a=(struct desk_action){TOOL_REFRESH,DESK_WIDGET_ACTIVATED};
     if(a.id==TOOL_PATH && (a.flags&DESK_EDIT_SUBMIT)) { list_directory(t,t->path_text.data);return; }
     if(!(a.flags&DESK_WIDGET_ACTIVATED) && !(a.id==TOOL_NAME && (a.flags&DESK_EDIT_SUBMIT))) return;
     if(tool_files_on_ssd(t) && (a.id==TOOL_RENAME || a.id==TOOL_DUPLICATE || a.id==TOOL_DELETE ||
@@ -642,19 +712,39 @@ void tool_files_finish(struct tool *t,int result) {
     }
     if(strcmp(t->saved_path,t->job.request.path) || t->file_offset!=t->file_pending_offset)
         desk_table_rows(&t->table,NULL,0);
+    if(!strcmp(t->saved_path,current->path) && t->file_offset==t->file_pending_offset &&
+       strcmp(current->filter,t->filter_text.data)) {
+        strcpy(current->filter,t->filter_text.data);current->scroll=0;
+    }
     current->offset=t->file_offset=t->file_pending_offset;
     t->file_more=t->job.response.truncated && count==DESK_FILE_ENTRIES;
     strcpy(t->saved_path,t->job.request.path);t->title_dirty=1;desk_text_buffer_set(&t->path_text,t->saved_path,strlen(t->saved_path));
+    desk_text_buffer_set(&t->filter_text,current->filter,strlen(current->filter));
+    if(current->filter[0]) {
+        int shown=0;
+        size_t length=strlen(current->filter);
+        for(int i=0;i<count;i++) {
+            const char *name=t->entries[i].name;
+            while(*name && strncasecmp(name,current->filter,length))name++;
+            if(*name)t->entries[shown++]=t->entries[i];
+        }
+        count=shown;
+    }
     t->file_count=count;file_rows(t);
     struct tool_location *location=&t->locations[t->location_index];
     for(int i=0;i<count;i++) if(t->table_rows[i].id==location->selected) desk_list_select(&t->table.body,i);
-    desk_scrollbar_set(&t->table.body.scroll,location->scroll);
+    if(location->view==0)desk_scrollbar_set(&t->table.body.scroll,location->scroll);
     desk_log("desktools: files-location path=%s history=%d/%d\n",t->saved_path,t->location_index+1,t->location_count);
     if(t->file_select_name[0]) {
         for(int i=0;i<count;i++) if(!strcmp(t->entries[i].name,t->file_select_name)) desk_list_select(&t->table.body,i);
         t->file_select_name[0]=0;
     }
     tool_layout(t);desk_ui_focus(&t->ui,TOOL_LIST);
+    if(t->grid_mode) {
+        int offset=location->view==t->grid_mode?location->scroll:0;
+        desk_collection_view_scroll(&t->grid,offset-t->grid.collection.offset);
+        if(!offset)grid_reveal(t);
+    }
     const char *volume=tool_files_on_ssd(t)?"Read-only SSD   ":"";
     snprintf(t->status,sizeof(t->status),"%s%u items%s%s%s",volume,(unsigned)count,t->job.response.truncated?" · Limited listing":"",
         t->file_notice[0]?" · ":"",t->file_notice);t->file_notice[0]=0;

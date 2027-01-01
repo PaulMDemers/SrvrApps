@@ -15,7 +15,8 @@
 static struct tool app;
 void tool_status(struct tool *t,const char *message) {
     snprintf(t->status,sizeof(t->status),"%s",message);if(t->picker_mode) desk_picker_message(&t->picker,message);
-    if(t->prompt_mode) snprintf(t->prompt.dialog.message,sizeof(t->prompt.dialog.message),"%s",message);t->window.dirty=1;
+    if(t->prompt_mode) snprintf(t->prompt.dialog.message,sizeof(t->prompt.dialog.message),"%s",message);
+    t->window.dirty=1;
 }
 void tool_launch(struct tool *t,int application,const char *path) {
     if(desk_app_launch(&t->window,application,path)) tool_status(t,"The application could not be opened. Try again.");
@@ -35,15 +36,8 @@ void tool_layout(struct tool *t) {
     int w=t->window.width,h=t->window.height;
     if(w<280 || h<240) return;
     if(t->info_mode) { tool_files_info_layout(t);return; }
-    int busy=t->job.busy,read_busy=busy && t->job.request.operation==DESK_FILE_READ;
-    if(t->role==DESK_APP_TEXT) {
-        int replacing=t->search_open && t->search.replacing;
-        for(int i=0;i<3;i++) desk_button_configure(&t->buttons[i],replacing?(struct desk_rect){0}:(struct desk_rect){16+i*84,16,76,28},!busy && !replacing);
-        desk_edit_configure(&t->path,replacing?(struct desk_rect){0}:(struct desk_rect){16,56,w-32,34},&desk_font_16,!read_busy && !replacing);
-        int top=replacing?168:t->search_open?182:102;
-        if(t->search_open) desk_searchbar_configure(&t->search,(struct desk_rect){16,replacing?16:102,w-32,replacing?144:72},!read_busy);
-        desk_edit_configure(&t->body,(struct desk_rect){16,top,w-32,h-42-top},t->body_size==20?&desk_font_20:&desk_font_16,!read_busy);
-    } else if(t->role==DESK_APP_FILES) tool_files_layout(t);
+    if(t->role==DESK_APP_TEXT) tool_text_layout(t);
+    else if(t->role==DESK_APP_FILES) tool_files_layout(t);
     else if(t->role==DESK_APP_CALCULATOR) {
         tool_calculator_layout(t);
     } else if(t->role==DESK_APP_SYSTEM) {
@@ -96,6 +90,10 @@ static void key(struct tool *t,const struct srv_key_event *k) {
     if((k->flags&SRV_KEY_DOWN_EVENT) && (k->modifiers&(SRV_KEY_CTRL|SRV_KEY_META))) {
         if(k->usage==0x1a) { if(t->role!=DESK_APP_TEXT)t->closing=1;return; }
         if(t->role==DESK_APP_FILES) {
+            if(k->usage>=0x1e && k->usage<=0x20 && !t->job.busy) {
+                desk_tabs_select(&t->file_views,FILE_ICONS+k->usage-0x1e);
+                tool_files_action(t,(struct desk_action){TOOL_FILE_VIEW,DESK_WIDGET_CHANGED});return;
+            }
             if(k->usage==12) { tool_files_info_open(t);return; }
             if(k->usage==9 && !(k->flags&SRV_KEY_REPEAT)) { tool_files_action(t,(struct desk_action){TOOL_FIND,DESK_WIDGET_ACTIVATED});return; }
             if(k->usage==0x0f) { desk_ui_focus(&t->ui,TOOL_PATH);desk_text_buffer_select(&t->path_text,0,t->path_text.length);t->window.dirty=1;return; }
@@ -124,6 +122,7 @@ static void key(struct tool *t,const struct srv_key_event *k) {
         if(t->search_open && t->search_focus) { tool_text_search_action(t,desk_searchbar_key(&t->search,k));return; }
     }
     if(t->role==DESK_APP_CALCULATOR && tool_calculator_key(t,k)) return;
+    if(t->role==DESK_APP_FILES && tool_files_grid_key(t,k))return;
     tool_dispatch(t,desk_ui_key(&t->ui,k));
 }
 static void draw(struct tool *t,struct desk_canvas *c) {
@@ -131,6 +130,18 @@ static void draw(struct tool *t,struct desk_canvas *c) {
     struct desk_theme resolved=desk_app_theme(&t->window);const struct desk_theme *theme=&resolved;
     desk_fill(c,(struct desk_rect){0,0,c->width,c->height},theme->surface);
     if(t->role==DESK_APP_SETTINGS && !t->settings_wifi) tool_settings_draw(t,c);else if(t->role==DESK_APP_FILES) tool_files_draw(t,c);else desk_ui_draw(c,&t->ui,theme);
+    if(t->role==DESK_APP_TEXT && !t->path.focused && t->path.frame.w) {
+        /* Click the filename or use Ctrl-L for the native path editor. */
+        int edited=tool_modified(t);
+        const char *name=strrchr(t->path_text.data,'/');
+        const char *state=edited?"• Unsaved":t->saved_path[0] && !strcmp(t->path_text.data,t->saved_path)?"• Saved":"• New";
+        struct desk_rect r=t->path.frame;
+        desk_fill(c,r,theme->surface);
+        desk_label_ellipsis(c,(struct desk_rect){r.x,r.y+6,r.w-108,24},theme->body,name?name+1:t->path_text.data,theme->text);
+        desk_label_draw(c,(struct desk_rect){r.x+r.w-100,r.y+6,100,24},theme->body,state,edited?theme->accent:theme->muted);
+    }
+    if(t->role==DESK_APP_TEXT && !t->search_open)
+        desk_label_draw(c,(struct desk_rect){16,86,44,24},theme->body,"Find",theme->muted);
     if(t->search_open) desk_searchbar_draw(c,&t->search,theme);
     if(t->settings_wifi) tool_wifi_draw(t,c);
     else if(t->role==DESK_APP_CALCULATOR) tool_calculator_draw(t,c);
@@ -215,6 +226,7 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
     else if(p.type==DESK_FOCUS) {
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && p.value) t->brightness_refresh=1;
         if(!p.value) { tool_wifi_cancel(t);desk_popup_cancel(&t->context); }
+        if(t->role==DESK_APP_FILES && !p.value)t->grid_last=t->grid_pressed=-1;
         if(t->role==DESK_APP_SETTINGS && !t->settings_wifi && !p.value) tool_settings_pointer(t,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL});
         if(t->info_mode) desk_ui_window_focus(&t->info_ui,p.value!=0);else if(t->prompt_mode) desk_prompt_focus(&t->prompt,p.value!=0);else if(t->picker_mode) desk_picker_focus(&t->picker,p.value!=0);else if(t->modal) desk_dialog_focus(&t->dialog,p.value!=0);else tool_content_focus(t,p.value!=0);t->window.dirty=1;
     } else if(p.type==DESK_MENU_ACTION) tool_menu_action(t,p.value);
@@ -237,6 +249,10 @@ void tool_runtime_event(struct tool *t,struct desk_packet p) {
         }
         if(t->role==DESK_APP_FILES && !p.value && p.serial)
             tool_files_drop(t,(unsigned)p.serial);
+        if(t->role==DESK_APP_FILES && !t->modal) {
+            if(e.pressed && e.down && tool_files_path_click(t,e.x,e.y))return;
+            if(tool_files_grid_pointer(t,e,srv_monotonic_us()))return;
+        }
         struct desk_action a=t->modal?desk_dialog_pointer(&t->dialog,e,srv_monotonic_us()):desk_ui_pointer(&t->ui,e,srv_monotonic_us());
         if(t->modal) { if(a.flags&DESK_WIDGET_REDRAW) t->window.dirty=1;if(a.flags&DESK_WIDGET_ACTIVATED) { if(t->role==DESK_APP_FILES) tool_files_dialog(t,a.id);else tool_text_dialog(t,a.id); } }
         else tool_dispatch(t,a);
